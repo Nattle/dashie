@@ -366,32 +366,32 @@ def build(release=False):
     target = "dashie-lowmem" if lowmem else "dashie"
     try:
         if release:
-            # The pinned Justfile only mirrors the development deploy tree.
-            cmd = ["kas-container"]
             for name in ("KAS_BUILD_DIR", "KAS_WORK_DIR", "SSTATE_DIR", "SSTATE_MIRRORS", "DL_DIR",
                          "BB_HASHSERVE", "BB_HASHSERVE_DB_DIR", "BB_HASHSERVE_UPSTREAM", "DASHIE_SSTATE"):
                 env.pop(name, None)
             env["KAS_CONTAINER_ENGINE"] = engine()
+        if MAC or release:
+            # Bypass the upstream Mac recipe's full deploy sync. Only the ZIP is needed.
+            cmd = ["kas-container"]
             if MAC:
+                env.pop("KAS_BUILD_DIR", None)
                 env["PATH"] = str(BSP / "scripts/macos-shims") + os.pathsep + env["PATH"]
                 cmd.extend(["--runtime-args", "-e KAS_DOCKER_ROOTLESS=1 -e KAS_BUILD_DIR=/build/build "
                             "-v carthing-yocto:/build"])
-            run(*cmd, "build", f"kas/{target}.yml:kas/dashie-release.yml", cwd=BSP, env=env)
+            profile = f"kas/{target}.yml" + (":kas/dashie-release.yml" if release else "")
+            run(*cmd, "build", profile, cwd=BSP, env=env)
         else:
             run("just", "build", target, cwd=BSP, env=env)
     except subprocess.CalledProcessError:
         option = " --release" if release else ""
         print(f"Inspect BitBake errors with ./dashie logs{option} --tasks.", file=sys.stderr)
         raise
-    if MAC and release:
-        out = archive(release=True)
+    if MAC:
+        out = archive(release=release)
         out.parent.mkdir(parents=True, exist_ok=True)
+        source = Path("/build/build") / out.relative_to(build_dir())
         run("docker", "run", "--rm", "--network", "none", "-v", "carthing-yocto:/build:ro",
-            "-v", f"{out.parent}:/out", "alpine", "cp", "-L",
-            f"/build/build/release/tmp/deploy/images/superbird/{ARCHIVE}", "/out/")
-    elif MAC:
-        # Upstream suppresses pull-deploy failures. Require a successful sync.
-        run("just", "pull-deploy", cwd=BSP)
+            "-v", f"{out.parent}:/out", "alpine", "cp", "-L", str(source), "/out/")
     result = verify(archive(release))
     if release:
         releases.record_build(commit, result[1])
@@ -575,7 +575,9 @@ def main():
     cleanup.add_argument("--dry-run", action="store_true", help="list what would be removed without deleting anything")
     stats = commands.add_parser("stats", help="show slow tasks, child memory use and cache restores")
     stats.add_argument("recipe", nargs="?", default="", help="filter by recipe name fragment, e.g. gtk+3")
-    stats.add_argument("--previous", action="store_true", help="show the preceding build")
+    scope = stats.add_mutually_exclusive_group()
+    scope.add_argument("--cache", action="store_true", help="audit compiles and cache restores across recorded runs")
+    scope.add_argument("--previous", action="store_true", help="show the preceding build")
     stats.add_argument("--release", action="store_true", help="inspect the isolated local release build")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
     log.add_argument("--release", action="store_true", help="inspect the isolated local release build")
@@ -631,7 +633,8 @@ def dispatch(args):
     elif args.command == "personalize":
         personalize(verify(args.archive))
     elif args.command == "stats":
-        build_report("build_stats.sh", args.release, "previous" if args.previous else "latest", args.recipe)
+        selection = "cache" if args.cache else "previous" if args.previous else "latest"
+        build_report("build_stats.sh", args.release, selection, args.recipe)
     elif args.command == "logs":
         logs(args.latest, args.full, args.previous, args.tasks, args.release)
     elif args.command == "build":

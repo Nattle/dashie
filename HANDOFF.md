@@ -11,6 +11,20 @@ Dashie is an experimental Yocto image for Spotify Car Thing. The goal is a stand
 
 The slimmed image graph has 387 recipes and 5,370 task nodes on the Linux validation host, down from 405 and 5,662. This metadata check used local shared state with the BitBake host sanity check excluded because the validation environment blocks user namespaces. The normal build retains its checks. Measure build duration and image size on the target build host before drawing performance conclusions.
 
+## Shared-state audit
+
+On 2026-12-30, a cold ARM64 low-memory model of the pinned board build contained 384 recipes and 2,164 cacheable task outputs. We generated dependency graphs without compiling, compared task signatures with the upstream board profile and checked the exact archive paths on both mirrors. We modeled the ARM64 container on a Linux host with a fresh hash database. These are availability checks. Local hash history, host configuration and mirror contents can change the outcome.
+
+| Configuration | Available outputs | Sysroots | Package tasks |
+| --- | ---: | ---: | ---: |
+| Yocto hash service, both mirrors | 568 | 9 | 0 |
+| BridgeThing hash service, both mirrors | 1,895 | 358 | 135 |
+| BridgeThing plus pinned BlueZ and systemd defaults | 1,936 | 367 | 145 |
+
+The final model matched every native and cross sysroot. Chromium and GTK matched the upstream package tasks. Dashie still writes its own IPKs with its own maintainer metadata. The 12 missing package tasks were `base-files`, `cursor-suppress`, `dashie-kiosk`, `grub-efi`, `linux-superbird`, `os-release`, `packagegroup-superbird-runtime`, `superbird-bluetooth`, `superbird-init`, `superbird-uboot`, `superbird-weston-init` and `weston`. Some are configuration-only recipes. Keep the kernel fragment and configuration checks for BNEP, USB serial and Chromium sandbox support.
+
+On the Mac, compare `./dashie logs --latest` with `./dashie stats --cache` to check actual restores and compile attempts. When updating the board pin, verify that BlueZ still enables network-profiles and systemd enables networkd, resolved and timesyncd. Check those services and PAN operation on hardware.
+
 ## Validation sequence
 
 1. Build from a clean checkout. Check the image size against the target eMMC, inspect the package manifest and verify the archive instructions. Check that remote administration, debug ports, default credentials and browser sandbox exceptions are absent. Confirm the Weston desktop shell, keyboard, DRM backend and slot health tools are present. Check that the VNC backend, its remote-access PAM rule, SWUpdate and audio utilities are absent.

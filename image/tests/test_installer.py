@@ -329,6 +329,26 @@ class Installer(unittest.TestCase):
         self.assertNotIn("zlib", report(recipe="gtk+3"))
         self.assertIn("No matching completed", report(recipe="absent"))
 
+        earlier = old / gtk.name
+        earlier.mkdir()
+        (earlier / "do_compile").write_text("Started: 1\nElapsed time: 2.5 seconds\nStatus: PASSED\nEnded: 3.5\nStarted: 4\n")
+        (earlier / "do_recipe_qa_setscene").write_text("Elapsed time: 1 seconds\nStatus: PASSED\nEnded: 2\n")
+        (earlier / "do_package_setscene").write_text("Elapsed time: 1 seconds\nStatus: FAILED\nEnded: 2\n")
+        (other / "do_package_write_ipk_setscene").write_text("Elapsed time: 1 seconds\nStatus: PASSED\nEnded: 2\n")
+        history = report("cache")
+        self.assertIn("2 recorded runs", history)
+        self.assertIn("24.81 2 1 1 0 1 1 gtk+3-3.24-r0", history)
+        self.assertIn("0.00 0 0 0 2 0 0 zlib-native-1.3-r0", history)
+        self.assertNotIn("zlib", report("cache", "gtk+3"))
+
+    def test_mac_cache_history_reads_development_volume(self):
+        with mock.patch.object(sys, "argv", ["./dashie", "stats", "--cache", "llvm-native"]), \
+                mock.patch.object(subprocess, "run") as execute:
+            cli.main()
+        command = execute.call_args.args[0]
+        self.assertIn("readonly", " ".join(command))
+        self.assertEqual(command[-3:], ["/build/build", "cache", "llvm-native"])
+
     def test_mac_release_stats_read_only(self):
         with mock.patch.object(sys, "argv", ["./dashie", "stats", "gtk+3", "--previous", "--release"]), \
                 mock.patch.object(subprocess, "run") as execute:
@@ -359,8 +379,13 @@ class Installer(unittest.TestCase):
             cli.main()
         check.assert_called_once_with("http://homeassistant.local:8123")
         deps.assert_called_once_with()
-        self.assertEqual([c.args for c in self.run_cmd.call_args_list], [
-            ("just", "macos-setup"), ("just", "build", "dashie-lowmem"), ("just", "pull-deploy")])
+        setup, build, copy = self.run_cmd.call_args_list
+        self.assertEqual(setup.args, ("just", "macos-setup"))
+        self.assertEqual(build.args[0], "kas-container")
+        self.assertIn("KAS_BUILD_DIR=/build/build -v carthing-yocto:/build", build.args[2])
+        self.assertEqual(build.args[-2:], ("build", "kas/dashie-lowmem.yml"))
+        self.assertIn("carthing-yocto:/build:ro", copy.args)
+        self.assertEqual(copy.args[-2], f"/build/build/tmp/deploy/images/superbird/{cli.ARCHIVE}")
         build_env = self.run_cmd.call_args_list[1].kwargs["env"]
         self.assertNotIn("YOCTO_LOWMEM", build_env)
         self.assertEqual(build_env["KAS_CONTAINER_ENGINE"], "docker")
@@ -423,13 +448,17 @@ class Installer(unittest.TestCase):
                 self.assertIn("kas/dashie-sstate.yml", (self.root / "kas/dashie.yml").read_text())
                 self.assertEqual("https://sstate.bridgething.com/" in config, mode in ("bridgething", None))
                 self.assertEqual("https://sstate.yoctoproject.org/all/PATH" in config, mode != "local")
-                self.assertEqual("wss://hashserv.yoctoproject.org/ws" in config, mode != "local")
+                self.assertEqual("wss://hashserv.yoctoproject.org/ws" in config, mode == "yocto")
+                self.assertEqual("wss://hashserv.bridgething.com/ws" in config, mode in ("bridgething", None))
+                if mode in ("bridgething", None):
+                    self.assertLess(config.index("sstate.bridgething.com"), config.index("sstate.yoctoproject.org"))
                 self.assertNotIn("http://", config)
                 self.assertTrue(entry.exists())
             cli.os.environ["DASHIE_SSTATE"] = "bridgething"
             cli.prepare(release=True)
             self.assertNotIn("bridgething.com", selected.read_text())
             self.assertIn("sstate.yoctoproject.org", selected.read_text())
+            self.assertIn("wss://hashserv.yoctoproject.org/ws", selected.read_text())
             overlay = (self.root / "kas/dashie-release.yml").read_text()
             for folder in ("tmp", "sstate-cache", "downloads", "ccache", "cache"):
                 self.assertIn('${TOPDIR}/release/' + folder + '"', overlay)

@@ -104,21 +104,23 @@ The build uses Git, Docker, just and kas-container. See the [pinned Superbird bu
 
 Preparation fetches the pinned board support and copies [image/](image/) into the disposable `.build/superbird` workspace. Build also runs preparation. Make edits in this repository's image directory. No private files, device-specific IDs or dashboard settings are required. Neither command contacts a Car Thing.
 
+On macOS, Dashie copies only the installer ZIP back to the checkout. Other deploy files stay in the Docker volume under `/build/build/tmp/deploy`.
+
 macOS defaults to a [low-memory profile](image/kas/dashie-lowmem.yml) for Docker Desktop. BitBake schedules up to three tasks and runs one `do_compile` at a time. Most recipes can use four compiler jobs. Memory-intensive recipes including LLVM, Clang, Node.js, Rust and Chromium stay at two. When Linux pressure stall information is available, BitBake pauses scheduling new work if memory stalls exceed 10 ms per second. Running compiler jobs can still exhaust memory. On Linux, use `YOCTO_LOWMEM=1 ./dashie build` to opt in. An empty `YOCTO_LOWMEM` disables the profile. These settings do not impose a hard memory limit.
 
 ### Reuse precompiled tasks
 
-`./dashie build` keeps existing build progress and checks the [Yocto Project shared-state cache](https://docs.yoctoproject.org/6.0.4/brief-yoctoprojectqs/index.html) and the upstream Superbird project’s BridgeThing mirror over HTTPS for compatible task outputs. BitBake uses Yocto’s hash equivalence service to identify reusable results. It downloads the artifacts required by the build and builds missing tasks from source. Native tools such as LLVM and Node.js need artifacts compatible with the build container’s architecture. Cache coverage varies.
+`./dashie build` keeps existing build progress and checks the upstream Superbird project’s BridgeThing mirror and the [Yocto Project shared-state cache](https://docs.yoctoproject.org/6.0.4/brief-yoctoprojectqs/index.html) over HTTPS. BitBake uses a local hash equivalence database with BridgeThing as its upstream. The upstream matters because equivalent task hashes affect which artifacts BitBake requests for downstream recipes. It downloads the artifacts required by the build and builds missing tasks from source. Native tools such as LLVM and Node.js need artifacts compatible with the build container’s architecture. Cache coverage varies.
 
 Use `./dashie logs --latest` to check the current run. In the `Sstate summary`, `Current` counts results already in the build tree. `Local` and `Mirrors` count matches for requested tasks, and `Missed` counts requests without a match. Mirror checks can take a few minutes before compilation starts.
 
 | Command | Shared-state sources |
 | --- | --- |
-| `./dashie build` | Local cache, then Yocto and BridgeThing |
-| `DASHIE_SSTATE=yocto ./dashie build` | Only query the official Yocto mirror for missing tasks |
+| `./dashie build` | Local cache, then BridgeThing and Yocto |
+| `DASHIE_SSTATE=yocto ./dashie build` | Use the official Yocto hash service and mirror for missing tasks |
 | `DASHIE_SSTATE=local ./dashie build` | Skip remote shared state and hash queries, useful if the service is blocked. Source downloads may still need network access. |
 
-**Development builds trust both mirrors** to supply executable build tools and image components. This includes guided setup when it compiles from source. Set `DASHIE_SSTATE=yocto` before the first build to skip BridgeThing. Changing development profiles keeps previously cached results. For an isolated Yocto-only build, use `./dashie build --release` even if you already built with BridgeThing.
+**Development builds trust both mirrors** to supply executable build tools and image components. This includes guided setup when it compiles from source. Set `DASHIE_SSTATE=yocto` before the first build to skip BridgeThing. Changing development profiles keeps cached files but can change task signatures. Let an active build finish. To retry with the former default hash service, use `DASHIE_SSTATE=yocto ./dashie build`. For an isolated Yocto-only build, use `./dashie build --release` even if you already built with BridgeThing.
 
 ### See where build time goes
 
@@ -128,12 +130,16 @@ Run these from another terminal during a build or after it finishes. On macOS, D
 ./dashie stats
 ./dashie stats gtk+3
 ./dashie stats --previous
+./dashie stats --cache
+./dashie stats --cache linux-superbird
 ./dashie stats --release
 ```
 
 The default report ranks the ten slowest completed tasks in the latest recorded run. An unfinished task has a start record without an end record, which can also happen after an interruption. A recipe fragment shows all matching task timings. For example, `gtk+3` matches the target library used by the setup screen and `gtk+3-native` used by build tools. Chromium also depends on GTK. A `do_compile` row means the compile task ran. A successful `_setscene` row means BitBake restored cached work. Tasks already current on disk may have no timing in this run.
 
 The summary counts compile attempts and successful restores within the filter. Task times can overlap. RSS is peak child process memory in MiB for that task, so it can be much lower than total Docker memory use. The console cache summary and build totals cover the entire run when available.
+
+Use `./dashie stats --cache` to check every recorded build in the same build directory for repeated work. Each row groups a recipe and version across runs, sorted by total compile seconds. `Passed`, `Failed` and `Unfinished` count compile attempts. `Outputs` counts successful sysroot, package, package writer and deploy restores. `Other` counts other restores such as license and QA tasks. `Restore_failed` counts failed restores. These records combine local and remote restores. A missing record can mean the task was already current. Multiple successful compiles merit investigation since a changed input or configuration can require a rebuild.
 
 ### Retry a failed build
 
