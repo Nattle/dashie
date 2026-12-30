@@ -42,6 +42,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie firmware FILE` | Recover and verify the Bluetooth patch from a private backup |
 | `./dashie firmware --ssh USER@HOST` | Read the patch from an existing SSH session target |
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
+| `./dashie stats [RECIPE]` | Show task timings, memory use and cache restores for the most recent build |
 | `./dashie logs [options]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
 | `./dashie clean [--all] [--dry-run] [--local-only]` | [Reclaim build space](#reclaim-build-space) or preview cleanup |
@@ -103,7 +104,7 @@ The build uses Git, Docker, just and kas-container. See the [pinned Superbird bu
 
 Preparation fetches the pinned board support and copies [image/](image/) into the disposable `.build/superbird` workspace. Build also runs preparation. Make edits in this repository's image directory. No private files, device-specific IDs or dashboard settings are required. Neither command contacts a Car Thing.
 
-macOS defaults to a [low-memory profile](image/kas/dashie-lowmem.yml) for Docker Desktop. BitBake schedules up to two tasks with one `do_compile` at a time and requests two parallel compiler jobs. This reduces peak memory when building LLVM, Node.js and Chromium. On Linux, use `YOCTO_LOWMEM=1 ./dashie build` to opt in. An empty `YOCTO_LOWMEM` disables the profile. These settings do not impose a hard memory limit.
+macOS defaults to a [low-memory profile](image/kas/dashie-lowmem.yml) for Docker Desktop. BitBake schedules up to three tasks and runs one `do_compile` at a time. Most recipes can use four compiler jobs. Memory-intensive recipes including LLVM, Clang, Node.js, Rust and Chromium stay at two. When Linux pressure stall information is available, BitBake pauses scheduling new work if memory stalls exceed 10 ms per second. Running compiler jobs can still exhaust memory. On Linux, use `YOCTO_LOWMEM=1 ./dashie build` to opt in. An empty `YOCTO_LOWMEM` disables the profile. These settings do not impose a hard memory limit.
 
 ### Reuse precompiled tasks
 
@@ -118,6 +119,21 @@ Use `./dashie logs --latest` to check the current run. In the `Sstate summary`, 
 | `DASHIE_SSTATE=local ./dashie build` | Skip remote shared state and hash queries, useful if the service is blocked. Source downloads may still need network access. |
 
 **Development builds trust both mirrors** to supply executable build tools and image components. This includes guided setup when it compiles from source. Set `DASHIE_SSTATE=yocto` before the first build to skip BridgeThing. Changing development profiles keeps previously cached results. For an isolated Yocto-only build, use `./dashie build --release` even if you already built with BridgeThing.
+
+### See where build time goes
+
+Run these from another terminal during a build or after it finishes. On macOS, Dashie reads the Docker volume read-only.
+
+```sh
+./dashie stats
+./dashie stats gtk+3
+./dashie stats --previous
+./dashie stats --release
+```
+
+The default report ranks the ten slowest completed tasks in the latest recorded run. An unfinished task has a start record without an end record, which can also happen after an interruption. A recipe fragment shows all matching task timings. For example, `gtk+3` matches the target library used by the setup screen and `gtk+3-native` used by build tools. Chromium also depends on GTK. A `do_compile` row means the compile task ran. A successful `_setscene` row means BitBake restored cached work. Tasks already current on disk may have no timing in this run.
+
+The summary counts compile attempts and successful restores within the filter. Task times can overlap. RSS is peak child process memory in MiB for that task, so it can be much lower than total Docker memory use. The console cache summary and build totals cover the entire run when available.
 
 ### Retry a failed build
 
@@ -152,7 +168,7 @@ Both modes keep device backups, extracted firmware, private installers and the s
 
 ### Build output
 
-The build target is `dashie-image`. The expected full installer is `.build/superbird/build/tmp/deploy/images/superbird/dashie-image-superbird-flashthing.zip`. The Dashie layer selects BNEP, BlueZ networking, DHCP, time sync, Weston and Chromium Cast Shell. It omits the stock USB gadget and debug kiosk launcher. The kiosk runs under a dedicated user.
+The build target is `dashie-image`. The expected full installer is `.build/superbird/build/tmp/deploy/images/superbird/dashie-image-superbird-flashthing.zip`. The Dashie layer selects BNEP, BlueZ networking, DHCP, time sync, Weston and Chromium Cast Shell. It omits the stock USB gadget, debug kiosk launcher, VNC, Weston demo clients, microphone setup, ALSA utilities and SWUpdate. The display uses Weston's DRM backend, desktop shell and on-screen keyboard. First-boot storage setup, boot slot checks and U-Boot environment tools remain enabled. The kiosk runs under a dedicated user.
 
 ### Recover the Car Thing Bluetooth firmware
 

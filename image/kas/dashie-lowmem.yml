@@ -5,7 +5,20 @@ header:
 
 local_conf_header:
   dashie-lowmem: |
-    # Keep other tasks moving while one recipe compiles on an 8 GiB Docker VM.
-    BB_NUMBER_THREADS = "2"
+    # Allow fetches and small tasks to overlap on an 8 GiB Docker VM.
+    # Pause new tasks above 10 ms of memory stalls per second when PSI is available.
+    BB_NUMBER_THREADS = "3"
+    BB_PRESSURE_MAX_MEMORY = "10000"
     do_compile[number_threads] = "1"
-    PARALLEL_MAKE = "-j 2"
+    PARALLEL_MAKE = "-j 4"
+    PARALLEL_MAKEINST = "-j 2"
+    PARALLEL_MAKE:pn-llvm-native = "-j 2"
+    PARALLEL_MAKE:pn-llvm-tblgen-native = "-j 2"
+    PARALLEL_MAKE:pn-clang-native = "-j 2"
+    PARALLEL_MAKE:pn-clang-cross-aarch64 = "-j 2"
+    PARALLEL_MAKE:pn-lld-native = "-j 2"
+    PARALLEL_MAKE:pn-gcc-cross-aarch64 = "-j 2"
+    PARALLEL_MAKE:pn-rust-native = "-j 2"
+    PARALLEL_MAKE:pn-cargo-native = "-j 2"
+    PARALLEL_MAKE:pn-nodejs-native = "-j 2"
+    PARALLEL_MAKE:pn-chromium-ozone-wayland = "-j 2"

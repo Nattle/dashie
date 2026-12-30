@@ -276,7 +276,7 @@ def clean(full, dry_run, local_only=False):
     print("Cleanup complete.")
 
 
-def logs(latest, full, previous=False, tasks=False, release=False):
+def build_report(script_name, release, *options):
     folder = "release" if release else ""
     args = ["sh", "-s", "--", str(build_dir() / folder)]
     if MAC:
@@ -285,11 +285,15 @@ def logs(latest, full, previous=False, tasks=False, release=False):
         args = ["docker", "run", "--rm", "-i", "--network", "none",
                 "--mount", "type=volume,src=carthing-yocto,dst=/build,readonly,volume-nocopy",
                 "alpine", "sh", "-s", "--", str(Path("/build/build") / folder)]
+    args.extend(options)
+    with (ROOT / "image" / script_name).open("rb") as script:
+        subprocess.run(args, stdin=script, check=True)
+
+
+def logs(latest, full, previous=False, tasks=False, release=False):
     selection = "previous" if previous else "latest" if latest else "failed"
     view = "tasks" if tasks else "full" if full else "summary"
-    args.extend([selection, view])
-    with (ROOT / "image/build_logs.sh").open("rb") as script:
-        subprocess.run(args, stdin=script, check=True)
+    build_report("build_logs.sh", release, selection, view)
 
 
 def archive(release=False):
@@ -358,7 +362,7 @@ def build(release=False):
         env["KAS_CONTAINER_ENGINE"] = "docker"
         run("just", "macos-setup", cwd=BSP, env=env)
     if lowmem:
-        print("Low-memory build: 2 BitBake tasks, 1 compile task at a time, 2 jobs per compile.")
+        print("Low-memory build: 3 tasks, 1 compile at a time, up to 4 jobs (2 for heavy recipes).")
     target = "dashie-lowmem" if lowmem else "dashie"
     try:
         if release:
@@ -569,6 +573,10 @@ def main():
     cleanup.add_argument("--all", action="store_true", help="also remove caches, layer clones and the Mac build volume")
     cleanup.add_argument("--local-only", action="store_true", help="skip Docker and clean only checkout files")
     cleanup.add_argument("--dry-run", action="store_true", help="list what would be removed without deleting anything")
+    stats = commands.add_parser("stats", help="show slow tasks, child memory use and cache restores")
+    stats.add_argument("recipe", nargs="?", default="", help="filter by recipe name fragment, e.g. gtk+3")
+    stats.add_argument("--previous", action="store_true", help="show the preceding build")
+    stats.add_argument("--release", action="store_true", help="inspect the isolated local release build")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
     log.add_argument("--release", action="store_true", help="inspect the isolated local release build")
     selection = log.add_mutually_exclusive_group()
@@ -622,6 +630,8 @@ def dispatch(args):
             firmware.recover(BSP, args.source, args.ssh)
     elif args.command == "personalize":
         personalize(verify(args.archive))
+    elif args.command == "stats":
+        build_report("build_stats.sh", args.release, "previous" if args.previous else "latest", args.recipe)
     elif args.command == "logs":
         logs(args.latest, args.full, args.previous, args.tasks, args.release)
     elif args.command == "build":

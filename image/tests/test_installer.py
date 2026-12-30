@@ -291,6 +291,53 @@ class Installer(unittest.TestCase):
         self.assertIn("Task starts logged: 1 (do_compile: 1)", report("--latest"))
         self.assertEqual(report("--latest", "--full"), retry)
 
+    def test_stats_reports_completed_tasks_and_matching_console(self):
+        build = self.root / "build dir"
+        stats = build / "tmp/buildstats"
+        now = stats / "20261230000200"
+        gtk = now / "gtk+3-3.24-r0"
+        gtk.mkdir(parents=True)
+        old = stats / "20261230000100"
+        old.mkdir()
+        (old / "build_stats").write_text("Elapsed time: 567 seconds\n")
+        (now / "build_stats").write_text("Elapsed time: 234 seconds\nCPU usage: 40.0%\n")
+        logs = build / "tmp/log/cooker/superbird"
+        logs.mkdir(parents=True)
+        (logs / (now.name + ".log")).write_text("Sstate summary: Wanted 4 Local 1 Mirrors 2 Missed 1\n")
+        (gtk / "do_compile").write_text(
+            "Started: 1\nElapsed time: 12.31 seconds\nChild rusage ru_maxrss: 524288\n"
+            "Status: FAILED \nEnded: 13.31\nStarted: 15\nElapsed time: 10.00 seconds\n"
+            "Status: PASSED\nEnded: 25\n")
+        (gtk / "do_install").write_text("Started: 26\n")
+        other = now / "zlib-native-1.3-r0"
+        other.mkdir()
+        (other / "do_populate_sysroot_setscene").write_text(
+            "Elapsed time: 0.80 seconds\nStatus: PASSED\nEnded: 40\n")
+        (other / "do_compile").symlink_to(gtk / "do_compile")
+
+        def report(which="latest", recipe=""):
+            return subprocess.check_output(["sh", str(cli.ROOT / "image/build_stats.sh"), str(build),
+                                            which, recipe], text=True)
+
+        result = report()
+        self.assertIn("Mirrors 2", result)
+        self.assertIn("Compile attempts 2 (22.3 task-seconds), successful cache restores 1", result)
+        self.assertIn("512  FAILED", result)
+        self.assertLess(result.index("12.31"), result.index("10.00"))
+        self.assertIn("Unfinished task gtk+3-3.24-r0 / do_install", result)
+        self.assertIn("567 seconds", report("previous"))
+        self.assertNotIn("zlib", report(recipe="gtk+3"))
+        self.assertIn("No matching completed", report(recipe="absent"))
+
+    def test_mac_release_stats_read_only(self):
+        with mock.patch.object(sys, "argv", ["./dashie", "stats", "gtk+3", "--previous", "--release"]), \
+                mock.patch.object(subprocess, "run") as execute:
+            cli.main()
+        command = execute.call_args.args[0]
+        self.assertIn("readonly", " ".join(command))
+        self.assertEqual(command[-3:], ["/build/build/release", "previous", "gtk+3"])
+        self.assertEqual(Path(execute.call_args.kwargs["stdin"].name).name, "build_stats.sh")
+
     def test_mac_logs_are_read_only(self):
         with mock.patch.object(subprocess, "run") as execute:
             cli.logs(False, False)
