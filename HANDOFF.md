@@ -19,6 +19,8 @@ All four warnings came from upstream metadata outside the Dashie dependency grap
 
 The generic `dashie-image-superbird-flashthing.zip` passed the installer checks for archive contents, CRCs, flash instructions and the firmware placeholder. Its SHA-256 was `4823b0fdb99844e278be582cff1116f3bc33d5b8e5ad0f303e6c7e0d26fda919`. The build log did not include the Git revision. The operator subsequently reported that `./dashie personalize` succeeded on the Mac. The command verified the Bluetooth patch, read it back at the expected offset in the private ZIP, checked archive CRCs and confirmed the generic ZIP digest stayed unchanged. Recovery and device boot remain unverified.
 
+The Mac USB recovery test used FlashThing CLI 0.6.0 to load the RAM monitor. The vendor monitor returned only a success status for `mmc info` and rejected `help mmc`. The operator selected hardware partitions 0, 1 and 2 in turn and read the first 4 KiB twice through PyUSB. Each pair matched, the three samples differed, and the user-area sample matched the prior backup. Reselecting the user area succeeded. This confirms sample reads only. Partition sizes, full backups, boot settings and restoration still need validation.
+
 ## Shared-state audit
 
 On 2026-12-30, a cold ARM64 low-memory model of the pinned board build contained 384 recipes and 2,164 cacheable task outputs. We generated dependency graphs without compiling, compared task signatures with the upstream board profile and checked the exact archive paths on both mirrors. We modeled the ARM64 container on a Linux host with a fresh hash database. These are availability checks. Local hash history, host configuration and mirror contents can change the outcome.
