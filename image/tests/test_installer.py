@@ -116,7 +116,10 @@ class Installer(unittest.TestCase):
         check.assert_called_once_with("http://homeassistant.local:8123")
         deps.assert_called_once_with()
         self.assertEqual([c.args for c in self.run_cmd.call_args_list], [
-            ("just", "macos-setup"), ("just", "build", "dashie"), ("just", "pull-deploy")])
+            ("just", "macos-setup"), ("just", "build", "dashie-lowmem"), ("just", "pull-deploy")])
+        build_env = self.run_cmd.call_args_list[1].kwargs["env"]
+        self.assertNotIn("YOCTO_LOWMEM", build_env)
+        self.assertEqual(build_env["KAS_CONTAINER_ENGINE"], "docker")
         flash.assert_not_called()
         self.ask.assert_called_once()
         self.assertTrue(cli.releases.RECEIPT.exists())
@@ -139,6 +142,17 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(cli.Stop, "Cancelled"):
             cli.guided(cli.setup_pc.DEFAULT_URL)
         deps.assert_not_called()
+
+    def test_linux_lowmem_is_opt_in(self):
+        self.patch("MAC", False)
+        self.patch("prepare")
+        self.fixture()
+        for value, target in [("", "dashie"), ("1", "dashie-lowmem")]:
+            with mock.patch.dict(cli.os.environ, YOCTO_LOWMEM=value):
+                cli.build()
+                self.assertEqual(self.run_cmd.call_args.args, ("just", "build", target))
+                self.assertNotIn("YOCTO_LOWMEM", self.run_cmd.call_args.kwargs["env"])
+                self.assertEqual(cli.os.environ["YOCTO_LOWMEM"], value)
 
     def test_failed_compile_does_not_use_existing_zip(self):
         self.fixture()

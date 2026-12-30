@@ -95,6 +95,8 @@ The build uses Git, Docker, just and kas-container. See the [pinned Superbird bu
 
 Preparation fetches the pinned board support and copies [image/](image/) into the disposable `.build/superbird` workspace. Build also runs preparation. Make edits in this repository's image directory. No private files, device-specific IDs or dashboard settings are required. Neither command contacts a Car Thing.
 
+macOS defaults to a [low-memory profile](image/kas/dashie-lowmem.yml) for Docker Desktop. BitBake schedules up to two tasks with one `do_compile` at a time and requests two parallel compiler jobs. This reduces peak memory when building LLVM, Node.js and Chromium. On Linux, use `YOCTO_LOWMEM=1 ./dashie build` to opt in. An empty `YOCTO_LOWMEM` disables the profile. These settings do not impose a hard memory limit.
+
 ### Retry a failed build
 
 Run `./dashie logs` to see the most recent BitBake console log containing errors, even during a retry. If none contains errors, it shows the newest run. The selected filename includes the timestamp. On macOS, Docker must be running. Dashie mounts the build volume read-only using Alpine.

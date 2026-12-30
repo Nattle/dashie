@@ -32,9 +32,9 @@ class Stop(Exception):
     pass
 
 
-def run(*args, cwd=ROOT):
+def run(*args, cwd=ROOT, env=None):
     print("+", shlex.join(map(str, args)), flush=True)
-    subprocess.run(args, cwd=cwd, check=True)
+    subprocess.run(args, cwd=cwd, check=True, env=env)
 
 
 def ask(prompt):
@@ -177,7 +177,7 @@ def prepare():
     elif rev.stdout.strip() != PIN or subprocess.run(
             ["git", "diff", "--quiet", "HEAD"], cwd=BSP).returncode:
         raise Stop("Unexpected BSP checkout. Move .build/superbird aside and retry.")
-    for name in ("meta-dashie", "kas/dashie.yml"):
+    for name in ("meta-dashie", "kas/dashie.yml", "kas/dashie-lowmem.yml"):
         sync_input(ROOT / "image" / name, BSP / name)
     print("Prepared Dashie on", PIN)
 
@@ -245,12 +245,17 @@ def build():
     releases.RECEIPT.unlink(missing_ok=True)
     commit = releases.clean_commit()
     prepare()
+    env = os.environ.copy()
+    # The pinned Justfile appends its own 10 x 10 profile for any nonempty
+    # YOCTO_LOWMEM. Select our profile instead and keep the same build tree.
+    lowmem = bool(env.pop("YOCTO_LOWMEM", "1" if MAC else ""))
     if MAC:
-        os.environ["KAS_CONTAINER_ENGINE"] = "docker"
-        os.environ.setdefault("YOCTO_LOWMEM", "1")
-        run("just", "macos-setup", cwd=BSP)
+        env["KAS_CONTAINER_ENGINE"] = "docker"
+        run("just", "macos-setup", cwd=BSP, env=env)
+    if lowmem:
+        print("Low-memory build: 2 BitBake tasks, 1 compile task at a time, 2 jobs per compile.")
     try:
-        run("just", "build", "dashie", cwd=BSP)
+        run("just", "build", "dashie-lowmem" if lowmem else "dashie", cwd=BSP, env=env)
     except subprocess.CalledProcessError:
         print("Inspect BitBake errors with ./dashie logs or the last run with ./dashie logs --latest.",
               file=sys.stderr)

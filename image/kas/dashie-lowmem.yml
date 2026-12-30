@@ -1,0 +1,11 @@
+header:
+  version: 18
+  includes:
+    - kas/dashie.yml
+
+local_conf_header:
+  dashie-lowmem: |
+    # Keep other tasks moving while one recipe compiles on an 8 GiB Docker VM.
+    BB_NUMBER_THREADS = "2"
+    do_compile[number_threads] = "1"
+    PARALLEL_MAKE = "-j 2"
