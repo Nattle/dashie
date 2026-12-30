@@ -44,7 +44,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
 | `./dashie logs [options]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
-| `./dashie clean [--all] [--dry-run]` | [Reclaim build space](#reclaim-build-space) or preview cleanup |
+| `./dashie clean [--all] [--dry-run] [--local-only]` | [Reclaim build space](#reclaim-build-space) or preview cleanup |
 | `./dashie verify` | Inspect the existing full installer |
 | `./dashie flash` | Reserved for installation after hardware validation |
 | `./dashie setup PORT` | Hand off the saved URL to an already running Dashie setup screen |
@@ -129,7 +129,9 @@ Wait for the build to finish. If you plan to retry a failed build, keep its prog
 | `./dashie clean --dry-run` | `./dashie clean` | Remove BitBake’s `tmp` tree including logs, intermediate files, deployed images and the Mac deploy mirror. Also remove the local build receipt. Keep downloads and reusable caches. |
 | `./dashie clean --all --dry-run` | `./dashie clean --all` | Also remove the default build directory, downloaded layer checkouts, compiler and CI caches, cached releases and recovery tools. On macOS this deletes the entire `carthing-yocto` Docker volume. |
 
-**Mac users** should start Docker Desktop and check the Docker context shown in the preview. All checkouts using that volume share the same build data. Both modes leave Docker images and installed host utilities alone. On Linux, Dashie refuses cleanup when `YOCTO_BUILD_DIR` points outside the default build directory.
+**On macOS**, cleanup offers to start Docker Desktop if Docker is unreachable. An offline dry run lists local files only and warns that the volume is unchecked. To clean just the checkout without contacting Docker, run `./dashie clean --all --local-only`. This leaves the potentially large `carthing-yocto` volume in place.
+
+Check the Docker context shown before confirming. All checkouts using that volume share the same build data. Both modes leave Docker images and installed host utilities alone. On Linux, Dashie refuses cleanup when `YOCTO_BUILD_DIR` points outside the default build directory.
 
 Both modes keep device backups, extracted firmware, private installers and the saved dashboard address in their standard locations. **Before deleting the checkout itself**, copy anything you need from `.build/` and any older `private/` directory to secure storage elsewhere.
 

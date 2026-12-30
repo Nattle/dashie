@@ -110,6 +110,17 @@ def install(missing):
         run(*cmd)
 
 
+def start_desktop():
+    approve("Start Docker Desktop? Complete any first-run prompts in Docker.")
+    run("open", "-a", "Docker")
+    for _ in range(60):
+        time.sleep(2)
+        if ready("docker"):
+            return
+    raise Stop("Docker is still unreachable. Check 'docker context show', DOCKER_HOST "
+               "and 'docker info' in this terminal.")
+
+
 def dependencies(flash=False, inspect=False):
     if engine() not in ("docker", "podman"):
         raise Stop("Choose docker or podman for KAS_CONTAINER_ENGINE.")
@@ -127,14 +138,7 @@ def dependencies(flash=False, inspect=False):
         return
     if not ready(engine()):
         if MAC and not inspect:
-            approve("Start Docker Desktop? Complete any first-run prompts in Docker.")
-            run("open", "-a", "Docker")
-            for _ in range(60):
-                time.sleep(2)
-                if ready("docker"):
-                    break
-            else:
-                raise Stop("Docker Desktop is not ready. Check docker info and retry.")
+            start_desktop()
         else:
             raise Stop(f"Check '{engine()} info' as your current user before building.")
     print("Build tools and container engine ready.")
@@ -192,7 +196,7 @@ def build_dir():
     return build
 
 
-def clean(full, dry_run):
+def clean(full, dry_run, local_only=False):
     if build_dir() != BSP / "build":
         raise Stop("Custom YOCTO_BUILD_DIR detected. Clean that directory manually.")
     base = BSP.parent
@@ -214,7 +218,16 @@ def clean(full, dry_run):
     action = "Would remove" if dry_run else "Remove"
     volume = "carthing-yocto"
     docker = None
-    if MAC:
+    if MAC and not local_only and not ready("docker"):
+        print(f"Cannot reach Docker. Volume {volume} has not been checked. "
+              "Use --local-only to leave Docker data untouched.", file=sys.stderr)
+        if dry_run:
+            local_only = True
+        elif not shutil.which("docker"):
+            raise Stop("Docker CLI is missing. Check your PATH or use --local-only.")
+        else:
+            start_desktop()
+    if MAC and not local_only:
         try:
             context = subprocess.check_output(["docker", "context", "show"], text=True).strip()
             volumes = subprocess.check_output(["docker", "volume", "ls", "--format", "{{.Name}}"],
@@ -233,7 +246,7 @@ def clean(full, dry_run):
     for path in paths:
         print(action, path)
     if not paths and not docker:
-        print("Nothing to clean.")
+        print("Nothing to clean locally." if local_only else "Nothing to clean.")
         return
     if dry_run:
         return
@@ -516,6 +529,7 @@ def main():
     cleanup = commands.add_parser("clean", help="remove build outputs and logs after confirmation",
                                   allow_abbrev=False)
     cleanup.add_argument("--all", action="store_true", help="also remove caches, layer clones and the Mac build volume")
+    cleanup.add_argument("--local-only", action="store_true", help="skip Docker and clean only checkout files")
     cleanup.add_argument("--dry-run", action="store_true", help="list what would be removed without deleting anything")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
     selection = log.add_mutually_exclusive_group()
@@ -541,7 +555,7 @@ def main():
 
 def dispatch(args):
     if args.command == "clean":
-        clean(args.all, args.dry_run)
+        clean(args.all, args.dry_run, args.local_only)
     elif args.command == "run":
         guided(args.url, args.source, args.tag)
     elif args.command == "download":

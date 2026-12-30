@@ -30,6 +30,7 @@ class Installer(unittest.TestCase):
             patch.start()
         self.run_cmd = self.patch("run")
         self.ask = self.patch("ask")
+        self.ready = self.patch("ready", return_value=True)
 
     def patch(self, name, *args, **kwargs):
         patch = mock.patch.object(cli, name, *args, **kwargs)
@@ -84,6 +85,35 @@ class Installer(unittest.TestCase):
             with self.assertRaisesRegex(cli.Stop, "YOCTO_BUILD_DIR"):
                 cli.clean(True, False)
         self.ask.assert_not_called()
+
+    def test_offline_preview_and_local_only(self):
+        self.ready.return_value = False
+        out = self.root / "build"
+        out.mkdir()
+        with mock.patch.object(subprocess, "check_output") as docker, mock.patch(
+                "sys.stderr", new_callable=io.StringIO) as warning:
+            cli.clean(True, True)
+            self.assertIn("carthing-yocto has not been checked", warning.getvalue())
+            self.ask.assert_not_called()
+            self.assertTrue(out.exists())
+            self.ready.reset_mock()
+            self.ask.return_value = "yes"
+            with mock.patch.object(sys, "argv", ["./dashie", "clean", "--all", "--local-only"]):
+                cli.main()
+            self.ready.assert_not_called()
+            docker.assert_not_called()
+            self.run_cmd.assert_not_called()
+            self.assertFalse(out.exists())
+
+    def test_mac_cleanup_starts_desktop_and_requests_separate_consent(self):
+        self.ready.side_effect = [False, False, True]
+        self.ask.side_effect = ["yes", "no"]
+        with mock.patch.object(cli.shutil, "which", return_value="/bin/docker"), mock.patch.object(
+                cli.time, "sleep"), mock.patch.object(subprocess, "check_output",
+                side_effect=["desktop", "carthing-yocto"]), self.assertRaisesRegex(cli.Stop, "Cancelled"):
+            cli.clean(True, False)
+        self.run_cmd.assert_called_once_with("open", "-a", "Docker")
+        self.assertEqual(self.ask.call_count, 2)
 
     def test_mac_cleanup_volume(self):
         self.ask.return_value = "yes"
