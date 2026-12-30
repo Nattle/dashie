@@ -208,6 +208,13 @@ def archive():
     return build_dir() / "tmp/deploy/images/superbird" / ARCHIVE
 
 
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise Stop("Duplicate key in installer metadata.")
+    return obj
+
+
 def verify(path=None, expected=None):
     path = path or archive()
     if not path.is_file():
@@ -231,9 +238,12 @@ def verify(path=None, expected=None):
             raise Stop("Unexpected archive contents.")
         if any(not item.file_size for item in z.infolist()) or z.getinfo("meta.json").file_size > 65536:
             raise Stop("Invalid payload or metadata size.")
-        meta = json.loads(z.read("meta.json"))
+        meta = json.loads(z.read("meta.json"), object_pairs_hook=unique_object)
+        # Python equality treats True, 1 and 1.0 alike. The flasher expects
+        # distinct JSON types for partition indexes and the sparse flag.
         if (not isinstance(meta, dict) or meta.get("name") != "dashie-image"
-                or meta.get("metadataVersion") != 2 or meta.get("steps") != steps):
+                or type(meta.get("metadataVersion")) is not int or meta["metadataVersion"] != 2
+                or json.dumps(meta.get("steps"), sort_keys=True) != json.dumps(steps, sort_keys=True)):
             raise Stop("Unexpected image identity or flash instructions.")
         if z.testzip():
             raise Stop("Installer CRC check failed.")
@@ -381,7 +391,7 @@ def main():
             choice.add_argument("--tag", help="use a specific published version, including a prerelease")
     download = commands.add_parser("download", help="download and verify a release without building")
     download.add_argument("tag", nargs="?", help="defaults to the latest stable version")
-    release = commands.add_parser("release", help="upload the local build as a GitHub draft")
+    release = commands.add_parser("release", help="upload a GitHub draft (currently on hold)")
     release.add_argument("tag", help="new version, e.g. v0.1.0")
     release.add_argument("--publish", action="store_true", help="publish immediately instead of drafting")
     release.add_argument("--prerelease", action="store_true", help="exclude from stable downloads")
@@ -409,6 +419,7 @@ def main():
             raise Stop("No stable release is available. Use ./dashie build to compile locally.")
         client.download(release, verify)
     elif args.command == "release":
+        releases.require_distribution()
         releases.publish(args.tag, verify(), approve, run, args.publish, args.prerelease)
     elif args.command == "check":
         setup_pc.check(args.url)

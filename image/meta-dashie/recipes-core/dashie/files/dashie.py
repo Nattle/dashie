@@ -285,6 +285,8 @@ class Dashie:
     def connected(self, interface):
         if not re.fullmatch(r"bnep[0-9]+", interface):
             raise RuntimeError("Unexpected PAN interface")
+        self.session = object()
+        self.checking = False
         self.state = "online"
         self.page("PAN connected. Looking for Home Assistant…")
         self.button("Disconnect and edit settings", self.disconnect)
@@ -312,21 +314,22 @@ class Dashie:
                 Gtk.main_quit()
         elif not getattr(self, "checking", False):
             self.checking = True
-            threading.Thread(target=self.probe, args=(self.url,), daemon=True).start()
+            threading.Thread(target=self.probe, args=(self.session, self.url), daemon=True).start()
         return True
 
-    def probe(self, url):
+    def probe(self, session, url):
         try:
             selected = select_url(url)
         except (OSError, http.client.HTTPException) as err:
-            GLib.idle_add(self.ready, url, type(err).__name__)
+            GLib.idle_add(self.ready, session, url, type(err).__name__)
         else:
-            GLib.idle_add(self.ready, url, None, selected)
+            GLib.idle_add(self.ready, session, url, None, selected)
 
-    def ready(self, url, error, selected=None):
-        self.checking = False
-        if self.state != "online" or url != self.url:
+    def ready(self, session, url, error, selected=None):
+        # A probe can finish after the user has changed PANs at the same URL.
+        if self.state != "online" or session is not self.session or url != self.url:
             return
+        self.checking = False
         if error:
             self.box.get_children()[0].set_text(f"Waiting for {url} • {error} • Retrying")
             return

@@ -36,6 +36,8 @@ jobs:
           fi
           python3 -m unittest discover -s image/tests -p 'test_installer.py'
           python3 -m unittest discover -s image/tests -p 'test_releases.py'
+      - name: Check redistribution rights before building or caching binaries
+        run: PYTHONPATH=image python3 -c 'import releases; releases.require_distribution()'
       - name: Prepare disposable Linux runner
         run: |
           # Reclaim unused SDK space on this GitHub-hosted VM only.

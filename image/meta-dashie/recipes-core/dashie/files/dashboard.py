@@ -13,7 +13,9 @@ def endpoint(url):
         raise ValueError("Use a short URL without credentials or query strings")
     u = urlsplit(url)
     if (u.scheme not in ("http", "https") or not u.hostname or (":" in u.netloc and not u.port)
-            or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", u.hostname)):
+            or len(u.hostname) > 253
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                   for label in u.hostname.removesuffix(".").split("."))):
         raise ValueError("Enter an HTTP or HTTPS address and optional port")
     return u.hostname, u.port or (443 if u.scheme == "https" else 80)
 

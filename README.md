@@ -1,8 +1,8 @@
 # Dashie
 
-Dashie turns a Spotify Car Thing into a touchscreen for your local Home Assistant dashboard. The intended setup is a single generic image, a Bluetooth pairing prompt and the usual Home Assistant sign-in. After first-boot setup, USB supplies power only.
+Dashie aims to turn a Spotify Car Thing into a touchscreen for your local Home Assistant dashboard. The intended setup is a single generic image, a Bluetooth pairing prompt and the usual Home Assistant sign-in. After first-boot setup, USB supplies power only.
 
-**Experimental.** There is no validated flashable release yet. The installer stops before writing to a device. See the [hardware validation checklist](HANDOFF.md) for the current test coverage and remaining work.
+**Experimental.** There is no validated flashable release yet. [Firmware redistribution](#license-and-distribution) is unresolved. The installer stops before writing to a device. See the [hardware validation checklist](HANDOFF.md) for the current test coverage and remaining work.
 
 ## Guided setup
 
@@ -30,7 +30,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie download [TAG]` | Download and verify a published release without building or checking Home Assistant |
 | `./dashie run --tag v0.1.0-rc.1` | Run setup with a specific release, including a prerelease |
 | `./dashie run --source` | Skip GitHub release discovery and build locally |
-| `./dashie release TAG` | Upload a verified local build as a draft after confirmation |
+| `./dashie release TAG` | Reserved for release uploads after firmware clearance |
 | `./dashie doctor` | Check build tools and the container engine without installing anything |
 | `./dashie deps` | Check dependencies and offer installation |
 | `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
@@ -117,9 +117,17 @@ After fixing the cause, rerun `./dashie build`. Keep the Docker volume `carthing
 
 The build target is `dashie-image`. The expected full installer is `.build/superbird/build/tmp/deploy/images/superbird/dashie-image-superbird-flashthing.zip`. The Dashie layer selects BNEP, BlueZ networking, DHCP, time sync, Weston and Chromium Cast Shell. It omits the stock USB gadget and debug kiosk launcher. The kiosk runs under a dedicated user.
 
-## Creating releases
+## License and distribution
 
-Both paths produce a GitHub draft with `dashie-image-superbird-flashthing.zip` and its `.sha256` file. Review the draft and the hardware checklist below before publishing. Use a new tag such as `v0.1.0-rc.1` for testing. Tags with a hyphen are marked as prereleases. The guided installer only selects stable releases automatically.
+Dashie’s original source code, build scripts and documentation are licensed under the [Apache License 2.0](LICENSE). Dependencies and image components keep their own licenses. Dashie is an independent project unaffiliated with Spotify or Home Assistant.
+
+**Keep generated images local.** The pinned board support includes [Bluetooth firmware explicitly marked non-redistributable](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-firmware/superbird-firmware.bb) and a [boot logo marked CLOSED](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-logo/superbird-logo.bb). The local release command blocks uploads, including drafts. The release workflow stops before compilation, cache creation or artifact upload.
+
+Before enabling distribution, replace restricted assets or document permission to redistribute them. Review the bootloader, kernel, browser and all included packages. Prepare the required notices, licenses and corresponding source for the exact build using the [Yocto license guidance](https://docs.yoctoproject.org/dev-manual/licenses.html). Review the release guard in `image/releases.py` separately from hardware validation.
+
+## Creating releases after clearance
+
+The following steps describe the planned release process. Once enabled, both paths produce a GitHub draft with `dashie-image-superbird-flashthing.zip` and its `.sha256` file. Review the draft and the hardware checklist below before publishing. Use a new tag such as `v0.1.0-rc.1` for testing. Tags with a hyphen are marked as prereleases. The guided installer only selects stable releases automatically.
 
 ### GitHub Actions on a public repository
 

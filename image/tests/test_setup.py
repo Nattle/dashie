@@ -23,6 +23,7 @@ class Setup(TestCase):
         self.assertEqual(d.endpoint("https://ha.local"), ("ha.local", 443))
         for bad in ["", "http://", "https://", "https://user:pass@ha",
                     "https://ha?token=x", "https://ha:0", "https://ha:70000",
+                    "http://ha..local", "http://ha-.local", "http://" + "a"*64,
                     "https://ha\n", "file:///x", "https://ha/ --extra"]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 d.endpoint(bad)
@@ -56,10 +57,14 @@ class Setup(TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
                 d, "CONFIG", Path(tmp) / "dashboard.json"), mock.patch.object(
                 d.subprocess, "Popen") as launch:
-            app.ready(URL, "SSLError")
+            app.checking = True
+            app.ready(object(), URL, None)
+            launch.assert_not_called()
+            self.assertTrue(app.checking)
+            app.ready(app.session, URL, "SSLError")
             launch.assert_not_called()
             self.assertFalse(d.CONFIG.exists())
-            app.ready(URL, None)
+            app.ready(app.session, URL, None)
             self.assertEqual(d.json.loads(d.CONFIG.read_text()), dict(address=ADDRESS, url=URL))
             args = launch.call_args.args[0]
             self.assertEqual(args[-1], URL)

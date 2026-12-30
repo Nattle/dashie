@@ -195,6 +195,18 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(cli.Stop, "CRC"):
             cli.verify()
 
+    def test_ambiguous_flash_metadata(self):
+        for replacement in ['"hwpart": true', '"hwpart": 1.0', '"hwpart": 2, "hwpart": 1']:
+            path = self.fixture()
+            with zipfile.ZipFile(path) as archive:
+                meta = archive.read("meta.json").decode()
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("meta.json", meta.replace('"hwpart": 1', replacement))
+                archive.writestr("superbird-boot.bin", b"test boot")
+                archive.writestr("superbird.wic", b"test payload")
+            with self.subTest(replacement=replacement), self.assertRaises(cli.Stop):
+                cli.verify()
+
     def test_flash_hold_cannot_be_overridden_by_environment(self):
         usb = self.patch("usb_targets")
         with mock.patch.dict(cli.os.environ, FLASH_VALIDATED="1"), self.assertRaisesRegex(

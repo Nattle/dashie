@@ -98,7 +98,17 @@ class Releases(TestCase):
         with self.assertRaisesRegex(r.ReleaseError, "complete"):
             self.github.download(self.release, verify)
 
+    def test_distribution_hold_blocks_drafts_and_public_releases(self):
+        run = mock.Mock()
+        approve = mock.Mock()
+        for public in (False, True):
+            with self.assertRaisesRegex(r.ReleaseError, "firmware"):
+                r.publish("v1.0.0", None, approve, run, public=public)
+        approve.assert_not_called()
+        run.assert_not_called()
+
     def test_draft_from_clean_local_build(self):
+        self.patch("DISTRIBUTION_CLEARED", True)
         commit = "a" * 40
         path = self.root / r.ARCHIVE
         path.write_bytes(b"build")
