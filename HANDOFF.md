@@ -2,6 +2,25 @@
 
 Dashie is an experimental Yocto image for Spotify Car Thing. The goal is a standalone Home Assistant dashboard over Bluetooth Classic PAN. The installer currently stops at image verification. Keep that safeguard in place until recovery and cold boot have been tested on hardware.
 
+## Home Assistant companion app
+
+The personalized image reached the URL and keyboard screen on one Car Thing after a verified full user-area write. The earlier sparse erase timed out. Keep the installer hold in place. Start the next PAN test with this image unchanged.
+
+The [experimental app](dashie-pan/DOCS.md) has a private D-Bus simulation for numeric comparison and a separate isolated Linux guest test using virtual Ethernet in place of a radio. The guest obtained a DHCP lease and received DNS, mDNS and time replies. An unenrolled interface could not reach the test listener. After admission, the configured TCP port worked and another listening port remained blocked. This leaves the actual BNEP session mapping and Home Assistant listener unverified.
+
+Run the app checks on Linux with system Python, PyYAML, python3-dbus, PyGObject and dbus-run-session.
+
+```sh
+/usr/bin/python3 -B -m unittest discover -s tests/pan -v
+dbus-run-session -- /usr/bin/python3 -B tests/pan/bus_smoke.py
+```
+
+Before recommending the app for daily use, verify the following on Home Assistant OS.
+
+- Install from the repository and check ingress, permissions, host D-Bus, NetworkServer1, adapter availability and coexistence with existing BLE devices. Check that stopping the app restores the adapter and removes its network resources.
+- Test rejection, expiry, numeric comparison, reconnection and forgetting a peer. Confirm the kernel peer and interface match the enrolled device. Check DHCP stays off the LAN, forwarding stays blocked and unrelated paired devices cannot access the dashboard.
+- Verify hostname resolution from Dashie, time sync, HTTP and HTTPS, Home Assistant login, the Chromium keyboard and live WebSocket updates. Repeat on USB power alone after restarting each end.
+
 ## What has been tested
 
 - A browser on an earlier firmware installation displayed a live Home Assistant dashboard. Touch input, an experimental keyboard and sign-in worked over a temporary USB network. This established that the device can run the UI. It did not exercise the Dashie image, Chromium keyboard or Bluetooth network.

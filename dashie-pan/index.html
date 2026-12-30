@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashie PAN</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c191e;color:#effaf7;font:16px/1.5 system-ui,sans-serif}
+main{margin:6vh auto;max-width:640px;padding:20px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{letter-spacing:-1.5px;font-size:36px;margin:0} h2{font-size:20px;margin:0}
+section{padding:24px;border-radius:20px;background:#16292f;margin:20px 0}
+small,p{color:#b3c9cf;overflow-wrap:anywhere}small{display:block;font-size:14px}
+button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12px;font:inherit;font-weight:650;padding:12px 18px;margin:8px 4px 0 0}
+.secondary{background:#294147;color:#ecfaf9}
+.row{margin-top:14px;border-top:1px solid #324b51;padding-top:14px}
+#badge{color:#79edcc;font-weight:600}
+#digits{font:600 42px monospace;letter-spacing:.15em;margin:16px 0}
+#error{color:#ffd399}
+</style>
+<main>
+<header><h1>Dashie</h1><span id="badge">Checking…</span></header>
+<p id="error" role="alert"></p>
+<div id="ready" hidden>
+<section>
+<h2 id="name"></h2><small id="address"></small>
+<p id="url"></p>
+<div id="start">
+<p>Open pairing for 90 seconds. This adapter will temporarily handle Bluetooth pairing requests.</p>
+<button id="pair">Pair a Dashie</button>
+</div>
+<div id="pairing" hidden>
+<p id="hint"></p>
+<div id="confirm" hidden>
+<small id="peer"></small>
+<div id="digits"></div>
+<button id="approve">Codes match</button><button id="reject" class="secondary">Reject</button>
+</div>
+<button id="cancel" class="secondary">Cancel</button>
+</div>
+<p id="message" role="status"></p>
+</section>
+<section><h2>Paired devices</h2><div id="devices"></div></section>
+</div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+let token, timer, last, busy = false;
+function draw(s) {
+  token = s.token;
+  el('error').textContent = s.error || s.alert || '';
+  if (s.alert) return;
+  el('badge').textContent = s.error ? 'Retrying…' : s.seconds ? s.seconds + 's left' : 'Ready';
+  el('ready').hidden = !!s.error;
+  if (s.error) return;
+  el('name').textContent = s.name;
+  el('address').textContent = s.address;
+  el('url').textContent = 'Dashboard · ' + s.url;
+  el('message').textContent = s.message;
+  el('start').hidden = !!s.seconds;
+  el('pairing').hidden = !s.seconds;
+  el('hint').textContent = s.prompt ? 'Compare the code on Dashie. Confirm on both screens only if the codes match.'
+    : s.waiting ? 'Waiting for Dashie to finish pairing…' : 'On Dashie, tap Find PAN and choose the adapter shown above.';
+  el('confirm').hidden = !s.prompt;
+  el('cancel').hidden = !!s.prompt;
+  if (s.prompt) {
+    const [path, code, key] = s.prompt;
+    el('digits').textContent = code;
+    el('peer').textContent = path.split('/dev_').pop().replaceAll('_', ':');
+    for (const id of ['approve','reject']) el(id).onclick = () => update(id, key);
+  }
+  if (last === JSON.stringify(s.peers)) return;
+  last = JSON.stringify(s.peers);
+  el('devices').textContent = s.peers.length ? '' : 'No devices paired yet.';
+  for (const p of s.peers) {
+    const row = document.createElement('div'), info = document.createElement('div');
+    const state = document.createElement('small'), button = document.createElement('button');
+    row.className = 'row';
+    info.textContent = p.address;
+    state.textContent = p.online ? 'Connected to PAN' : 'Offline';
+    info.append(state);
+    button.textContent = 'Forget';
+    button.className = 'secondary';
+    button.onclick = () => {
+      if (window.confirm('Remove the Bluetooth bond with ' + p.address + '?')) update('forget', p.address);
+    };
+    row.append(info, button);
+    el('devices').append(row);
+  }
+}
+async function update(command, key) {
+  if (busy) {
+    if (command) setTimeout(() => update(command, key), 150);
+    return;
+  }
+  clearTimeout(timer);
+  busy = true;
+  try {
+    const response = command ? await fetch('action', {method:'POST',
+      headers:{'Content-Type':'application/json','X-Dashie':token},body:JSON.stringify({command,key})})
+      : await fetch('state', {cache:'no-store'});
+    if (!response.ok) throw Error();
+    draw(await response.json());
+  } catch {
+    el('ready').hidden = true;
+    el('badge').textContent = 'Reconnecting…';
+    el('error').textContent = 'Waiting for the Home Assistant app.';
+  } finally {
+    busy = false;
+    timer = setTimeout(() => update(), command ? 2500 : 1000);
+  }
+}
+for (const id of ['pair','cancel']) el(id).onclick = () => update(id);
+update();
+</script>
+</html>

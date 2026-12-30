@@ -60,7 +60,9 @@ flowchart LR
     NAP <-->|Local network| HA["Home Assistant"]
 ```
 
-The access point (NAP) is the other end of the Bluetooth link. It can run on the machine hosting Home Assistant. No laptop, VM, USB network, cloud account or dashboard relay is part of the runtime design. A Bluetooth adapter used for BLE sensors alone doesn't provide this service.
+**Home Assistant OS users** can try the experimental [Dashie PAN companion app](dashie-pan/DOCS.md). Add `https://github.com/Nattle/dashie` to the Home Assistant app store repositories, install **Dashie PAN**, start it and open the web UI. Choose **Pair a Dashie**, then **Find PAN** on the Car Thing. Confirm the same code on both screens. The host needs a local Bluetooth Classic adapter. Physical pairing and Home Assistant OS installation are still unverified.
+
+If you already have a suitable Bluetooth network access point, you can keep it. The access point (NAP) is the other end of the Bluetooth link. It can run on the machine hosting Home Assistant. No laptop, VM, USB network, cloud account or dashboard relay is part of the runtime design. A Bluetooth adapter used for BLE sensors alone doesn't provide this service.
 
 - The NAP must support pairing, offer IPv4 DHCP and give the device a route to the dashboard. Provide DNS for the dashboard name and reachable time synchronization, preferably via DHCP option 42. No internet route is required when those services are local.
 - Dashie tries [Home Assistant's local address](https://www.home-assistant.io/getting-started/onboarding/) `http://homeassistant.local:8123` first, then `http://homeassistant.local` on port 80. For `.local`, the PAN must carry multicast DNS to Home Assistant. If your NAP routes between networks without forwarding mDNS, use a reachable LAN IP or DNS name.

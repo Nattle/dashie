@@ -1,0 +1,27 @@
+name: Dashie PAN
+slug: dashie_pan
+version: "0.1.0"
+description: Pair a Dashie Car Thing directly with this Home Assistant host over Bluetooth Classic.
+url: https://github.com/Nattle/dashie
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+host_network: true
+host_dbus: true
+privileged:
+  - NET_ADMIN
+  - NET_RAW
+ingress: true
+ingress_port: 8571
+panel_icon: mdi:bluetooth-connect
+options:
+  adapter: auto
+  dashboard_url: http://homeassistant.local:8123
+  subnet: 10.77.0.0/29
+schema:
+  adapter: str
+  dashboard_url: str
+  subnet: str
