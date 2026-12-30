@@ -13,7 +13,9 @@ The slimmed image graph has 387 recipes and 5,370 task nodes on the Linux valida
 
 ## macOS build result
 
-On 2026-12-30, the incremental Apple Silicon build completed all 5,334 tasks. BitBake skipped 5,191 and ran 143. Of 247 requested shared-state outputs, 141 matched locally, 41 matched mirrors and 65 missed. Another 1,917 were already current. The four warnings still need review with `./dashie logs --latest --full`.
+On 2026-12-30, the incremental Apple Silicon build completed all 5,334 tasks. BitBake skipped 5,191 and ran 143. Of 247 requested shared-state outputs, 141 matched locally, 41 matched mirrors and 65 missed. Another 1,917 were already current.
+
+All four warnings came from upstream metadata outside the Dashie dependency graph. Two flagged assignment spacing in the Meson 6.5 kernel recipes. The board selects `linux-superbird` 7.0.2. Two flagged conflicting `FILES` and `RRECOMMENDS` keys for `alsa-utils-alsactl` in the Meson layer and OpenEmbedded Core. Dashie omits `alsa-utils` and `superbird-audio`. Recheck the audio packaging if either returns.
 
 The generic `dashie-image-superbird-flashthing.zip` passed the installer checks for archive contents, CRCs, flash instructions and the firmware placeholder. Its SHA-256 was `4823b0fdb99844e278be582cff1116f3bc33d5b8e5ad0f303e6c7e0d26fda919`. The build log did not include the Git revision. Personalization of this ZIP, recovery and device boot remain unverified.
 
