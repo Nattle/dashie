@@ -1,4 +1,6 @@
 """Host workflow tests. Never invoke an installer, container engine or USB tool."""
+import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -48,6 +50,40 @@ class Installer(unittest.TestCase):
             z.writestr("superbird-boot.bin", b"test boot")
             z.writestr("superbird.wic", b"test payload")
         return path
+
+    def test_firmware_backup_boundary_and_invalid_replacement(self):
+        fw = cli.firmware
+        data = fw.HEADER + bytes(fw.SIZE - len(fw.HEADER))
+        backup = self.root / "backup.img"
+        dest = fw.local_path(self.root)
+        with mock.patch.object(fw, "SHA256", hashlib.sha256(data).hexdigest()):
+            backup.write_bytes(bytes(fw.CHUNK - 2) + data + b"other private data")
+            fw.recover(self.root, backup, None)
+            self.assertEqual(dest.read_bytes(), data)
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+            backup.write_bytes(data[:-1] + b"x")
+            with self.assertRaises(ValueError):
+                fw.recover(self.root, backup, None)
+            self.assertEqual(dest.read_bytes(), data)
+            with self.assertRaises(ValueError):
+                fw.extract(io.BytesIO(data[:-1]))
+
+    def test_firmware_ssh_requires_verified_output_and_success(self):
+        fw = cli.firmware
+        data = bytes(fw.SIZE)
+        with mock.patch.object(fw, "SHA256", hashlib.sha256(data).hexdigest()), mock.patch.object(
+                fw.subprocess, "Popen") as ssh:
+            proc = ssh.return_value.__enter__.return_value
+            proc.stdout = io.BytesIO(data)
+            proc.wait.return_value = 0
+            self.assertEqual(fw.from_ssh("root@device"), data)
+            proc.stdout = io.BytesIO(data)
+            proc.wait.return_value = 1
+            with self.assertRaises(ValueError):
+                fw.from_ssh("root@device")
+            with self.assertRaises(ValueError):
+                fw.from_ssh("-option")
+            self.assertEqual(ssh.call_count, 2)
 
     def test_retry_syncs_only_changed_inputs(self):
         src = self.root / "source"

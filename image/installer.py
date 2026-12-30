@@ -13,6 +13,7 @@ import termios
 import time
 import zipfile
 
+import firmware
 import releases
 from releases import digest
 import setup_pc
@@ -179,6 +180,14 @@ def prepare():
         raise Stop("Unexpected BSP checkout. Move .build/superbird aside and retry.")
     for name in ("meta-dashie", "kas/dashie.yml", "kas/dashie-lowmem.yml"):
         sync_input(ROOT / "image" / name, BSP / name)
+    patch = firmware.local_path(BSP)
+    if patch.is_symlink() or patch.exists():
+        if (patch.is_symlink() or not patch.is_file() or patch.stat().st_size != firmware.SIZE
+                or not firmware.verified(patch.read_bytes())):
+            raise Stop("Invalid local Bluetooth firmware. Run ./dashie firmware again.")
+        print("Using verified local Bluetooth firmware.")
+    else:
+        print("Using the pinned BSP Bluetooth firmware for local testing.")
     print("Prepared Dashie on", PIN)
 
 
@@ -398,6 +407,10 @@ def main():
     for name, help_text in [("doctor", "inspect dependencies"), ("deps", "offer to install dependencies")]:
         commands.add_parser(name, help=help_text).add_argument("--flash", action="store_true",
                                                                help="check flash tools only")
+    fw = commands.add_parser("firmware", help="recover Bluetooth firmware from a backup or SSH device")
+    source = fw.add_mutually_exclusive_group(required=True)
+    source.add_argument("source", nargs="?", metavar="FILE", help="raw eMMC backup, partition dump or .hcd")
+    source.add_argument("--ssh", metavar="USER@HOST", help="read from an already running Car Thing")
     commands.add_parser("prepare", help="prepare the pinned board sources")
     commands.add_parser("build", help="check tools, compile and verify the image")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
@@ -428,6 +441,8 @@ def main():
         setup_pc.setup(args.port)
     elif args.command in ("doctor", "deps"):
         dependencies(args.flash, inspect=args.command == "doctor")
+    elif args.command == "firmware":
+        firmware.recover(BSP, args.source, args.ssh)
     elif args.command == "logs":
         logs(args.latest, args.full, args.previous, args.tasks)
     elif args.command == "build":

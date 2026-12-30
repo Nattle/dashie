@@ -27,3 +27,5 @@ id_rsa
 *.wic.zst
 *.img.gz
 *.img.xz
+*.hcd
+*.dump

@@ -1,0 +1,46 @@
+Subject: [PATCH] Respect VIDEO_LOGO for the Car Thing splash and boot menu
+
+Keep display initialization, the settle delay and recovery menu. Disable
+the automatic, slot and embedded logos for the Dashie build.
+
+Upstream-Status: Inappropriate [Dashie display policy]
+SPDX-License-Identifier: GPL-2.0+
+diff --git a/board/amlogic/spotify-carthing/spotify-carthing.c b/board/amlogic/spotify-carthing/spotify-carthing.c
+index 50da3fad..b5fb34c6 100644
+--- a/board/amlogic/spotify-carthing/spotify-carthing.c
++++ b/board/amlogic/spotify-carthing/spotify-carthing.c
+@@ -655,7 +655,8 @@ int misc_init_r(void)
+ 			/* Let the panel lock a clean (black) frame, then paint the
+ 			 * logo (slot /logo.bmp, else baked-in). */
+ 			mdelay(CARTHING_PANEL_SETTLE_MS);
+-			carthing_show_splash(dev);
++			if (IS_ENABLED(CONFIG_VIDEO_LOGO))
++				carthing_show_splash(dev);
+ 		}
+ 	}
+ 	/* Ramp from the dim boot-glow up to med/saved, now on a clean logo. */
+diff --git a/configs/spotify_carthing_defconfig b/configs/spotify_carthing_defconfig
+index e6500379..bc08ba4f 100644
+--- a/configs/spotify_carthing_defconfig
++++ b/configs/spotify_carthing_defconfig
+@@ -88,6 +88,7 @@ CONFIG_USB_GADGET_PRODUCT_NUM=0xfada
+ CONFIG_USB_GADGET_DWC2_OTG=y
+ CONFIG_USB_GADGET_DWC2_OTG_PHY_BUS_WIDTH_8=y
+ CONFIG_VIDEO=y
++# CONFIG_VIDEO_LOGO is not set
+ # CONFIG_VIDEO_FONT_8X16 is not set
+ CONFIG_VIDEO_FONT_16X32=y
+ CONFIG_CONSOLE_ROTATION=y
+diff --git a/drivers/video/video-uclass.c b/drivers/video/video-uclass.c
+index 1f88f285..d143b612 100644
+--- a/drivers/video/video-uclass.c
++++ b/drivers/video/video-uclass.c
+@@ -589,7 +589,7 @@ SPLASH_DECL(u_boot_logo);
+ 
+ void *video_get_u_boot_logo(void)
+ {
+-	return SPLASH_START(u_boot_logo);
++	return CONFIG_IS_ENABLED(VIDEO_LOGO) ? SPLASH_START(u_boot_logo) : NULL;
+ }
+ 
+ static int show_splash(struct udevice *dev)

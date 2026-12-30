@@ -35,6 +35,8 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie deps` | Check dependencies and offer installation |
 | `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
 | `./dashie check [URL]` | Check and save the dashboard address |
+| `./dashie firmware FILE` | Recover and verify the Bluetooth patch from a private backup |
+| `./dashie firmware --ssh USER@HOST` | Read the patch from an existing SSH session target |
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
 | `./dashie logs [options]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
@@ -117,11 +119,28 @@ After fixing the cause, rerun `./dashie build`. Keep the Docker volume `carthing
 
 The build target is `dashie-image`. The expected full installer is `.build/superbird/build/tmp/deploy/images/superbird/dashie-image-superbird-flashthing.zip`. The Dashie layer selects BNEP, BlueZ networking, DHCP, time sync, Weston and Chromium Cast Shell. It omits the stock USB gadget and debug kiosk launcher. The kiosk runs under a dedicated user.
 
+### Recover the Car Thing Bluetooth firmware
+
+Before replacing the existing OS, keep an independent backup. If you already have a raw eMMC image, partition dump or extracted Bluetooth patch, run the following on your computer.
+
+```sh
+./dashie firmware /path/to/your-backup.img
+./dashie build
+```
+
+Alternatively, use `./dashie firmware --ssh USER@HOST` on a computer that can already log in to the running Car Thing. Verify the SSH host key first. This checks common firmware directories for matching HCD files. It cannot talk to a GX-CHIP recovery device or enable SSH on stock firmware.
+
+Dashie accepts only the 44,163-byte BCM20703A2 patch matching the pinned board support SHA-256. The backup scanner reads in chunks and requires a contiguous, uncompressed copy. A failed search can mean fragmentation, a different firmware version or a missing patch. Keep the original backup intact. A matching digest verifies file contents only. It cannot establish which device supplied them.
+
+The command saves only the verified patch to `.build/superbird/dashie-local/brcm/BCM20703A2.hcd`. The next build prefers it. Without an import, local test builds still use the pinned BSP copy. Both paths embed the firmware in the resulting image. Neither command writes to the device.
+
+Dashie omits the boot-slot bitmap, U-Boot fallback logo and Weston splash. Expect a plain background until setup appears.
+
 ## License and distribution
 
-Dashie’s original source code, build scripts and documentation are licensed under the [Apache License 2.0](LICENSE). Dependencies and image components keep their own licenses. Dashie is an independent project unaffiliated with Spotify or Home Assistant.
+Dashie’s original source code, build scripts and documentation are licensed under the [Apache License 2.0](LICENSE). The [U-Boot patch](image/meta-dashie/recipes-bsp/superbird-uboot/files/0001-disable-boot-artwork.patch) follows upstream GPL-2.0-or-later. Dependencies and image components keep their own licenses. Dashie is an independent project unaffiliated with Spotify or Home Assistant.
 
-**Keep generated images local.** The pinned board support includes [Bluetooth firmware explicitly marked non-redistributable](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-firmware/superbird-firmware.bb) and a [boot logo marked CLOSED](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-logo/superbird-logo.bb). The local release command blocks uploads, including drafts. The release workflow stops before compilation, cache creation or artifact upload.
+**Keep generated images local.** The pinned board support includes [Bluetooth firmware explicitly marked non-redistributable](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-firmware/superbird-firmware.bb). Recovering the same bytes from a device does not clear the image for redistribution. The local release command blocks uploads, including drafts. The release workflow stops before compilation, cache creation or artifact upload.
 
 Before enabling distribution, replace restricted assets or document permission to redistribute them. Review the bootloader, kernel, browser and all included packages. Prepare the required notices, licenses and corresponding source for the exact build using the [Yocto license guidance](https://docs.yoctoproject.org/dev-manual/licenses.html). Review the release guard in `image/releases.py` separately from hardware validation.
 
