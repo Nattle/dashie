@@ -1,0 +1,16 @@
+[Unit]
+Description=Dashie first-boot serial setup
+After=sys-kernel-config.mount
+Requires=sys-kernel-config.mount
+RequiresMountsFor=/var/lib
+ConditionPathExists=!/var/lib/dashie/dashboard.json
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/dashie/setup-usb
+ExecStopPost=/usr/libexec/dashie/setup-usb stop
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

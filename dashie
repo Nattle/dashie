@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"
+if ! command -v python3 >/dev/null; then
+    case "${1:-run}" in
+        run|deps|build|download) ;;
+        *) echo 'Dashie needs Python 3. Run ./dashie deps to get started.' >&2; exit 1 ;;
+    esac
+    if command -v brew >/dev/null; then
+        install_python() { brew install python; }
+    elif command -v apt-get >/dev/null; then
+        install_python() { sudo apt-get install python3; }
+    else
+        echo 'Install Python 3.9 or later and rerun Dashie.' >&2
+        exit 1
+    fi
+    printf 'Install Python 3 through the system package manager? [y/N] '
+    [ -t 0 ] && read -r answer || exit 1
+    case "$answer" in
+        y|Y|yes|YES) install_python ;;
+        *) exit 1 ;;
+    esac
+fi
+exec python3 -B image/installer.py "$@"

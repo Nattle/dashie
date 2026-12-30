@@ -1,0 +1,21 @@
+header:
+  version: 18
+  includes:
+    - repo: yocto-superbird
+      file: kas/superbird.yml
+distro: dashie
+target:
+  - dashie-image
+repos:
+  yocto-superbird:
+    path: .
+    layers:
+      meta-superbird:
+      meta-dashie:
+local_conf_header:
+  cache-bridgething: |
+    SSTATE_MIRRORS = ""
+  hashequiv: |
+    BB_HASHSERVE = "auto"
+  dashie: |
+    EXTRA_IMAGE_FEATURES = ""

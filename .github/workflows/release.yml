@@ -1,0 +1,116 @@
+name: Build Dashie release
+run-name: Build Dashie ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New release tag (v1.0.0 or v1.0.0-rc.1)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashie-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.repository.private == false && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check version and host tools
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          PYTHONPATH=image python3 -c 'import os, releases; releases.tag_name(os.environ["VERSION"])'
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/$VERSION")" ]]; then
+            echo "::error::Tag already exists"
+            exit 1
+          fi
+          python3 -m unittest discover -s image/tests -p 'test_installer.py'
+          python3 -m unittest discover -s image/tests -p 'test_releases.py'
+      - name: Prepare disposable Linux runner
+        run: |
+          # Reclaim unused SDK space on this GitHub-hosted VM only.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h .
+          python3 -m venv "$RUNNER_TEMP/kas"
+          "$RUNNER_TEMP/kas/bin/pip" install kas==5.5
+          echo "$RUNNER_TEMP/kas/bin" >> "$GITHUB_PATH"
+          ./dashie prepare
+          cp image/kas/hosted.yml .build/superbird/kas/
+      - name: Restore Yocto shared state, source downloads and compiler cache
+        id: cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .build/superbird/ci-snapshot
+          key: yocto-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/kas/**', 'image/meta-dashie/**', 'image/installer.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            yocto-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/kas/**', 'image/meta-dashie/**', 'image/installer.py') }}-
+            yocto-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Compile Dashie
+        id: compile
+        timeout-minutes: 315
+        working-directory: .build/superbird
+        env:
+          KAS_CONTAINER_ENGINE: docker
+        run: |
+          if [[ -d ci-snapshot ]]; then mv ci-snapshot ci-cache; fi
+          kas-container build kas/dashie.yml:kas/hosted.yml
+      - name: Verify and stage only the installer and checksum
+        run: |
+          ./dashie verify
+          mkdir dist
+          zip=dashie-image-superbird-flashthing.zip
+          ln -L ".build/superbird/build/tmp/deploy/images/superbird/$zip" "dist/$zip"
+          cd dist
+          test "$(stat -c %s "$zip")" -lt 2147483648
+          sha256sum "$zip" > "$zip.sha256"
+      - name: Pass verified files to the release job
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: dashie-installer
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Stage bounded cache even after compile failures
+        if: ${{ !cancelled() && (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure') }}
+        id: snapshot
+        continue-on-error: true
+        run: python3 image/cache_snapshot.py
+      - name: Save reusable Yocto files
+        if: ${{ !cancelled() && steps.snapshot.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .build/superbird/ci-snapshot
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: dashie-installer
+      - name: Create draft for maintainer review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          zip=dashie-image-superbird-flashthing.zip
+          sha256sum -c "$zip.sha256"
+          flags=(--draft)
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$VERSION" "$zip" "$zip.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Dashie $VERSION" --generate-notes "${flags[@]}"

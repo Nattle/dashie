@@ -1,0 +1,183 @@
+"""Host workflow tests. Never invoke an installer, container engine or USB tool."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import installer as cli
+
+
+class Installer(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.patch("BSP", self.root)
+        self.patch("MAC", True)
+        self.find = self.patch("find_release", return_value=(None, None))
+        for name, value in [("RECEIPT", self.root / "receipt"), ("clean_commit", mock.Mock(return_value="a" * 40))]:
+            patch = mock.patch.object(cli.releases, name, value)
+            self.addCleanup(patch.stop)
+            patch.start()
+        self.run_cmd = self.patch("run")
+        self.ask = self.patch("ask")
+
+    def patch(self, name, *args, **kwargs):
+        patch = mock.patch.object(cli, name, *args, **kwargs)
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def fixture(self, *, extra=False):
+        path = cli.archive()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        steps = [{"type": "bulkcmd", "value": "amlmmc key"}]
+        for i in (1, 2):
+            steps.append({"type": "writeBootPartition", "value": {
+                "hwpart": i, "data": {"filePath": "superbird-boot.bin"}}})
+        steps.append({"type": "writeUserArea", "value": {
+            "lba": 0, "data": {"filePath": "superbird.wic"}, "sparse": True}})
+        if extra:
+            steps.append({"type": "bulkcmd", "value": "unexpected"})
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("meta.json", json.dumps(dict(name="dashie-image", metadataVersion=2, steps=steps)))
+            z.writestr("superbird-boot.bin", b"test boot")
+            z.writestr("superbird.wic", b"test payload")
+        return path
+
+    def test_default_guided_mac_build_stops_before_flash(self):
+        self.fixture()
+        self.ask.return_value = "yes"
+        self.assertFalse(cli.FLASH_VALIDATED)
+        deps = self.patch("dependencies")
+        self.patch("prepare")
+        flash = self.patch("flash")
+        with mock.patch.object(cli.setup_pc, "check") as check, mock.patch.object(
+                sys, "argv", ["./dashie"]), mock.patch.dict(cli.os.environ):
+            cli.main()
+        check.assert_called_once_with("http://homeassistant.local:8123")
+        deps.assert_called_once_with()
+        self.assertEqual([c.args for c in self.run_cmd.call_args_list], [
+            ("just", "macos-setup"), ("just", "build", "dashie"), ("just", "pull-deploy")])
+        flash.assert_not_called()
+        self.ask.assert_called_once()
+        self.assertTrue(cli.releases.RECEIPT.exists())
+
+    def test_release_skips_build_tools(self):
+        client = mock.Mock()
+        self.find.return_value = client, {"tag_name": "v1.0.0"}
+        deps = self.patch("dependencies")
+        build = self.patch("build")
+        with mock.patch.object(cli.setup_pc, "check"):
+            cli.guided(cli.setup_pc.DEFAULT_URL)
+        client.download.assert_called_once()
+        self.ask.assert_not_called()
+        deps.assert_not_called()
+        build.assert_not_called()
+
+    def test_missing_release_decline_does_not_install(self):
+        self.ask.return_value = "n"
+        deps = self.patch("dependencies")
+        with self.assertRaisesRegex(cli.Stop, "Cancelled"):
+            cli.guided(cli.setup_pc.DEFAULT_URL)
+        deps.assert_not_called()
+
+    def test_failed_compile_does_not_use_existing_zip(self):
+        self.fixture()
+        self.patch("MAC", False)
+        self.patch("prepare")
+        verify = self.patch("verify")
+        self.run_cmd.side_effect = subprocess.CalledProcessError(1, "just")
+        with self.assertRaises(subprocess.CalledProcessError):
+            cli.build()
+        verify.assert_not_called()
+
+    def test_mac_installer_lists_only_missing_packages(self):
+        with mock.patch.object(cli.shutil, "which", side_effect=lambda name: name == "brew"):
+            self.ask.return_value = "n"
+            with self.assertRaises(cli.Stop):
+                cli.install(["just", "kas-container", "docker"])
+            self.run_cmd.assert_not_called()
+            self.ask.return_value = "yes"
+            cli.install(["just", "kas-container", "docker"])
+        self.assertEqual([c.args for c in self.run_cmd.call_args_list], [
+            ("brew", "install", "just", "pipx"),
+            ("brew", "install", "--cask", "docker-desktop"),
+            ("pipx", "install", "kas==5.5")])
+
+    def test_doctor_never_installs(self):
+        self.patch("requirements", return_value=["just"])
+        with self.assertRaises(cli.Stop):
+            cli.dependencies(inspect=True)
+        self.ask.assert_not_called()
+        self.run_cmd.assert_not_called()
+
+    def test_archive_checks(self):
+        with self.assertRaises(cli.Stop):
+            cli.verify()
+        path = self.fixture(extra=True)
+        with self.assertRaisesRegex(cli.Stop, "instructions"):
+            cli.verify()
+        self.fixture()
+        path.write_bytes(path.read_bytes().replace(b"test payload", b"fake payload"))
+        with self.assertRaisesRegex(cli.Stop, "CRC"):
+            cli.verify()
+
+    def test_flash_hold_cannot_be_overridden_by_environment(self):
+        usb = self.patch("usb_targets")
+        with mock.patch.dict(cli.os.environ, FLASH_VALIDATED="1"), self.assertRaisesRegex(
+                cli.Stop, "disabled"):
+            cli.flash()
+        usb.assert_not_called()
+        self.run_cmd.assert_not_called()
+
+    def test_future_flash_consent_and_rechecks(self):
+        # Exercise the future release path with all external actions mocked.
+        self.patch("FLASH_VALIDATED", True)
+        self.patch("dependencies")
+        usb = self.patch("usb_targets", return_value=[("usb1", "GX-CHIP")])
+        path = self.fixture()
+        self.ask.side_effect = ["", "yes"]
+        with self.assertRaisesRegex(cli.Stop, "cancelled"):
+            cli.flash()
+        self.ask.side_effect = ["", "FLASH"]
+        usb.side_effect = [[("usb1", "GX-CHIP")], [("usb2", "GX-CHIP")]]
+        with self.assertRaisesRegex(cli.Stop, "changed"):
+            cli.flash()
+        usb.side_effect = None
+        def replace_image(prompt):
+            if "Type FLASH" in prompt:
+                path.write_bytes(b"changed")
+                return "FLASH"
+            return ""
+        self.ask.side_effect = replace_image
+        with self.assertRaisesRegex(cli.Stop, "changed"):
+            cli.flash()
+        self.run_cmd.assert_not_called()
+        self.fixture()
+        self.ask.side_effect = ["", "FLASH"]
+        cli.flash()
+        self.run_cmd.assert_called_once_with("flashthing-cli", path)
+
+    def test_reject_ambiguous_or_wrong_mode(self):
+        usb = self.patch("usb_targets")
+        for devices in ([], [("one", None)], [("one", "GX-CHIP"), ("two", "GX-CHIP")]):
+            usb.return_value = devices
+            with self.assertRaises(cli.Stop):
+                cli.target()
+
+    def test_after_release_handoff_only_after_success(self):
+        self.patch("FLASH_VALIDATED", True)
+        self.patch("dependencies")
+        build = self.patch("build")
+        flash = self.patch("flash")
+        self.ask.side_effect = ["https://ha.example", "/dev/test"]
+        with mock.patch.object(cli.setup_pc, "check", side_effect=[OSError(), None]), mock.patch.object(
+                cli.setup_pc, "setup") as setup:
+            cli.guided("http://homeassistant.local", source=True)
+        flash.assert_called_once_with(build.return_value)
+        setup.assert_called_once_with("/dev/test")

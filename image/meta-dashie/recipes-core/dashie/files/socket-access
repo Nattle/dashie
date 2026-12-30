@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd /run/weston
+test -S wayland-1
+chgrp dashie . wayland-1
+chmod 0710 .
+chmod 0660 wayland-1

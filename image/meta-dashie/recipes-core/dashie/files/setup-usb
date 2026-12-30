@@ -1,0 +1,33 @@
+#!/bin/sh
+# Expose a single serial endpoint during setup. No getty or USB network.
+set -eu
+cfg=/sys/kernel/config/usb_gadget/dashie
+if [ "${1:-}" = stop ]; then
+    [ -d "$cfg" ] || exit 0
+    cd "$cfg"
+    if [ -n "$(cat UDC)" ]; then echo "" > UDC; fi
+    rm -f configs/c.1/acm.usb0
+    for d in configs/c.1 functions/acm.usb0 strings/0x409; do
+        if [ -d "$d" ]; then rmdir "$d"; fi
+    done
+    cd ..
+    rmdir dashie
+    exit 0
+fi
+set -- /sys/class/udc/*
+[ "$#" = 1 ] && [ -e "$1" ] || exit 1
+mkdir "$cfg"
+cd "$cfg"
+echo 0x1d6b > idVendor
+echo 0x0104 > idProduct
+mkdir strings/0x409 functions/acm.usb0 configs/c.1
+echo Dashie > strings/0x409/manufacturer
+echo 'Dashie Setup' > strings/0x409/product
+serial=/sys/firmware/devicetree/base/serial-number
+if [ -r "$serial" ]; then tr -d "\000" < "$serial" > strings/0x409/serialnumber; fi
+ln -s "$cfg/functions/acm.usb0" configs/c.1/
+echo "${1##*/}" > UDC
+udevadm settle --timeout=10
+chgrp dashie /dev/ttyGS0
+chmod 0660 /dev/ttyGS0
+while [ ! -f /var/lib/dashie/dashboard.json ]; do sleep 2; done

@@ -1,0 +1,131 @@
+# Dashie
+
+Dashie turns a Spotify Car Thing into a touchscreen for your local Home Assistant dashboard. The intended setup is a single generic image, a Bluetooth pairing prompt and the usual Home Assistant sign-in. After first-boot setup, USB supplies power only.
+
+**Experimental.** There is no validated flashable release yet. The installer stops before writing to a device. See the [hardware validation checklist](HANDOFF.md) for the current test coverage and remaining work.
+
+## Guided setup
+
+On macOS or Linux, clone this repository and run the guided installer.
+
+```sh
+git clone https://github.com/Nattle/dashie.git
+cd dashie
+./dashie
+```
+
+**Keep the Car Thing disconnected for now.** While hardware testing is pending, the guided run ends after the build and ZIP checks. The separate flash command is also disabled. No command-line flag or environment variable lifts this hold.
+
+1. Dashie checks the checkout's GitHub `origin` for the latest stable release. For private repositories, use GitHub CLI with access to the repo. Public releases also work without an account. If no stable release is available, Dashie asks before starting a local build.
+2. The PC checks the Home Assistant address. Use `./dashie run https://ha.example.org/lovelace/kitchen` to supply a custom URL. On failure, enter another URL or press Enter to get the image only.
+3. With a release, Dashie fetches the checksum and installer, checks the SHA-256 digest, ZIP contents, write instructions and CRCs, and caches the verified ZIP in `.build/releases/<owner>/<repo>/<tag>/`. It skips the build dependencies entirely. A failed integrity check stops installation. The checksum detects corruption. Only use a repository you trust.
+4. For a source build, Dashie offers to install missing tools and then compiles the pinned sources. Leave plenty of time and disk space for Chromium. See [Build from a checkout](#build-from-a-checkout).
+
+After hardware validation, the intended next step is a separate flash prompt. It requires one recovery device and the exact word `FLASH`, then rechecks the device port and ZIP digest before running FlashThing. Approving dependencies never authorizes a device write. A successful guided flash will prompt for the setup serial port.
+
+### Individual commands
+
+| Command | Action |
+| --- | --- |
+| `./dashie download [TAG]` | Download and verify a published release without building or checking Home Assistant |
+| `./dashie run --tag v0.1.0-rc.1` | Run setup with a specific release, including a prerelease |
+| `./dashie run --source` | Skip GitHub release discovery and build locally |
+| `./dashie release TAG` | Upload a verified local build as a draft after confirmation |
+| `./dashie doctor` | Check build tools and the container engine without installing anything |
+| `./dashie deps` | Check dependencies and offer installation |
+| `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
+| `./dashie check [URL]` | Check and save the dashboard address |
+| `./dashie prepare` | Fetch the board support and copy the Dashie layer |
+| `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
+| `./dashie verify` | Inspect the existing full installer |
+| `./dashie flash` | Reserved for installation after hardware validation |
+| `./dashie setup PORT` | Hand off the saved URL to an already running Dashie setup screen |
+
+## What you need at home
+
+```text
+Car Thing  ── Bluetooth Classic PAN ──►  Network Access Point  ──►  Home Assistant
+              IP over BNEP               on the HA machine
+                                         or a LAN appliance
+```
+
+The access point (NAP) is the other end of the Bluetooth link. It can run on the machine hosting Home Assistant. No laptop, VM, USB network, cloud account or dashboard relay is part of the runtime design. A Bluetooth adapter used for BLE sensors alone doesn't provide this service.
+
+- The NAP must support pairing, offer IPv4 DHCP and give the device a route to the dashboard. Provide DNS for the dashboard name and reachable time synchronization, preferably via DHCP option 42. No internet route is required when those services are local.
+- Dashie tries [Home Assistant's local address](https://www.home-assistant.io/getting-started/onboarding/) `http://homeassistant.local:8123` first, then `http://homeassistant.local` on port 80. For `.local`, the PAN must carry multicast DNS to Home Assistant. If your NAP routes between networks without forwarding mDNS, use a reachable LAN IP or DNS name.
+- HTTP leaves login and session traffic unencrypted. Use it only on a trusted network. HTTPS requires a trusted certificate. Both schemes accept an optional port and dashboard path. Credentials, query strings and fragments are excluded.
+- Configure the server-side NAP before pairing. Dashie does not install software on your Home Assistant server.
+
+## Check on the flashing computer
+
+On macOS or Linux with Python 3.9 or newer, run this to check the address separately. No device is needed for the check.
+
+```sh
+./dashie check
+```
+
+To override the defaults, pass the full URL, for example `./dashie check https://ha.example.org/lovelace/kitchen`. A custom address is checked as entered. Dashie never falls back from HTTPS to HTTP. The check sends an unauthenticated GET and accepts success, a redirect or a sign-in challenge (401). It checks reachability only. Verify the destination before signing in.
+
+Only the successful address is saved in the ignored `.build/checked-url` file. A failed check clears that file. Keep the checkout through setup. The image stays generic.
+
+## Post-flash handoff (experimental)
+
+There is no validated flashing procedure yet. See the release checklist below. For a test device running this image, keep USB data connected until the handoff completes.
+
+1. Wait for the address screen. Identify the **Dashie Setup** serial port that appeared on connection. On Linux look for `/dev/ttyACM*`, on macOS look for `/dev/cu.usbmodem*`.
+2. Run `./dashie setup /dev/ttyACM0`, substituting that port. The PC checks for a Dashie reply before sending the saved URL. Verify the address on the touchscreen. You can also skip the PC transfer and accept or edit the prefilled address there.
+3. Make your Bluetooth NAP discoverable and ready to pair. Tap **Find PAN** and select its name and Bluetooth address. Other Bluetooth Classic devices can appear too.
+4. Compare the codes on both ends and accept only a match. Dashie checks the dashboard again over PAN. If it fails, check DHCP, mDNS and routing, or choose **Disconnect and edit settings**.
+5. Once the dashboard responds, Dashie saves the settings and closes the setup serial port. Sign in on the device using a dedicated non-administrator account. No password or session token goes through the setup script.
+6. At subsequent boots tap **Change settings** within six seconds to change the address or peer. Otherwise Dashie tries the saved connection. Changing settings preserves existing bonds and browser data. Don't hand the device to another person without clearing that data.
+
+The [setup application](image/meta-dashie/recipes-core/dashie/files/dashie.py) saves the peer address and URL under `/var/lib/dashie`. BlueZ owns pairing keys. The browser owns the login session. The app keeps the [BlueZ Network1 client](https://bluez.readthedocs.io/en/latest/network-api/) alive while Chromium runs. A one-shot D-Bus command would release the interface on exit. When PAN drops, systemd restarts the session. The setup keyboard and Chromium's login keyboard are separate implementations.
+
+## Build from a checkout
+
+On Apple Silicon Macs, install [Homebrew](https://brew.sh) first. Dashie can install and start Docker Desktop. Complete any first-run prompts. On Linux, automatic installation uses APT where packages are available. Your user needs access to Docker or an existing Podman installation.
+
+The build uses Git, Docker, just and kas-container. See the [pinned Superbird build prerequisites](https://github.com/JoeyEamigh/yocto-superbird/tree/6c72b0afe0c461f5e14b6256d949737f32d74055). The build can be large, especially Chromium.
+
+```sh
+./dashie prepare
+./dashie build
+```
+
+Preparation fetches the pinned board support and copies [image/](image/) into the disposable `.build/superbird` workspace. Build also runs preparation. Make edits in this repository's image directory. No private files, device-specific IDs or dashboard settings are required. Neither command contacts a Car Thing.
+
+The build target is `dashie-image`. The expected full installer is `.build/superbird/build/tmp/deploy/images/superbird/dashie-image-superbird-flashthing.zip`. The Dashie layer selects BNEP, BlueZ networking, DHCP, time sync, Weston and Chromium Cast Shell. It omits the stock USB gadget and debug kiosk launcher. The kiosk runs under a dedicated user.
+
+## Creating releases
+
+Both paths produce a GitHub draft with `dashie-image-superbird-flashthing.zip` and its `.sha256` file. Review the draft and the hardware checklist below before publishing. Use a new tag such as `v0.1.0-rc.1` for testing. Tags with a hyphen are marked as prereleases. The guided installer only selects stable releases automatically.
+
+### GitHub Actions on a public repository
+
+Open **Actions → Build Dashie release → Run workflow**, select the default branch and enter a version tag. The [workflow](.github/workflows/release.yml) only runs on manual dispatch from the default branch when the repository is public. Pushes, tags and pull requests do not start the compiler. The build job has read access. A separate job receives the two verified files and creates the draft.
+
+The workflow uses a standard Linux runner. [Standard public runners are free](https://docs.github.com/en/billing/concepts/product-billing/github-actions), subject to [runner limits](https://docs.github.com/en/actions/reference/limits). A cold Yocto build with Chromium may exceed available disk or time. Use the local path below if needed.
+
+[The hosted configuration](image/kas/hosted.yml) puts source downloads, Yocto shared state and compiler results under `ci-cache` inside the board checkout. Actions restores the closest matching build-input hash, then falls back to the same OS and architecture. BitBake and ccache decide which entries are reusable. [Snapshot selection](image/cache_snapshot.py) prioritizes compiler and Chromium work, with 2.5 GiB for shared state and 768 MiB each for source and compiler caches. Completed entries can survive a failed compile if the runner still has time and space to save them. Eviction and cache misses are expected. No installer ZIP, browser data or dashboard URL goes in this cache.
+
+### Build locally and upload from the maintainer's machine
+
+Use a clean, committed checkout pushed to the intended GitHub origin. Authenticate GitHub CLI with write access. No Actions job runs for this path.
+
+```sh
+./dashie build
+./dashie release v0.1.0-rc.1
+```
+
+The build records the source commit and verified ZIP digest in `.build/local-build.json`. The release command checks both, rejects existing tags and asks before uploading. Use `--prerelease` for a test release with a plain version tag. Use `--publish` only when ready to skip draft review. Each asset must be [under 2 GiB](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+
+## Before releasing an installer
+
+**Do not flash the experimental ZIP on a device you rely on.** The [full installer](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/classes/mainline-flashthing.bbclass) replaces the eMMC user layout and both hardware boot partitions. A backup of the eMMC user area alone cannot restore both boot partitions.
+
+- Complete a clean build, check image fit and inspect the package manifest, enabled services, login policy and browser sandbox. Verify the final artifact and publish its checksum.
+- Validate backup, readback and recovery of the user area, boot0, boot1 and boot configuration on test hardware. Verify a cold boot with USB power alone.
+- Exercise first pairing with a real NAP, DHCP, local DNS, time sync, valid and rejected certificates, keyboard input on the HA login page and live dashboard controls. Test a power cycle and loss and restoration of the PAN link. Check session retention and provide a verified reset path.
+- Document a tested NAP setup for Home Assistant users and a tested USB flash procedure before calling this a user release.
+
+Run the host workflow tests with `python3 -m unittest discover -s image/tests -p 'test_*r*.py' -v`. These simulate installations and USB writes. For local setup tests use Python 3 with PyGObject, GTK 3 introspection and dbus-python. Run `python3 -m unittest discover -s image/tests -v` with a display for the touchscreen layout test. Tests use simulated Bluetooth calls.

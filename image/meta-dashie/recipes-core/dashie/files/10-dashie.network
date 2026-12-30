@@ -1,0 +1,13 @@
+[Match]
+Name=bnep*
+
+[Network]
+DHCP=ipv4
+MulticastDNS=resolve
+
+[DHCPv4]
+UseDNS=yes
+UseNTP=yes
+
+[Link]
+RequiredForOnline=no

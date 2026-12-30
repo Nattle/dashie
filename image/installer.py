@@ -1,0 +1,375 @@
+"""Guided host setup, image build and guarded USB installation."""
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import plistlib
+import shlex
+import shutil
+import subprocess
+import sys
+import termios
+import time
+import zipfile
+
+import releases
+from releases import digest
+import setup_pc
+
+ROOT = setup_pc.ROOT
+BSP = ROOT / ".build/superbird"
+PIN = "6c72b0afe0c461f5e14b6256d949737f32d74055"
+ARCHIVE = releases.ARCHIVE
+MAC = sys.platform == "darwin"
+# Release decision only. No CLI or environment override.
+FLASH_VALIDATED = False
+HOLD = ("Flashing is disabled pending device and recovery tests. "
+        "No device was written. The full installer replaces user storage, boot0 and boot1.")
+
+
+class Stop(Exception):
+    pass
+
+
+def run(*args, cwd=ROOT):
+    print("+", shlex.join(map(str, args)), flush=True)
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def ask(prompt):
+    if not sys.stdin.isatty():
+        raise Stop("An interactive terminal is required for this step.")
+    return input(prompt).strip()
+
+
+def approve(action):
+    if ask(action + " [y/N] ").lower() not in ("y", "yes"):
+        raise Stop("Cancelled.")
+
+
+def engine():
+    return "docker" if MAC else os.environ.get("KAS_CONTAINER_ENGINE", "docker")
+
+
+def ready(tool):
+    return bool(shutil.which(tool)) and subprocess.run(
+        [tool, "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    ).returncode == 0
+
+
+def requirements(flash=False):
+    if flash:
+        return [] if shutil.which("flashthing-cli") else ["flashthing-cli"]
+    tools = ["git", "just", "kas-container", engine()]
+    if MAC:
+        tools.append("grealpath")
+    return [tool for tool in tools if not shutil.which(tool)]
+
+
+def install(missing):
+    packages = []
+    commands = []
+    kas = "kas-container" in missing
+    flasher = "flashthing-cli" in missing
+    for tool in missing:
+        if tool == "kas-container":
+            if not shutil.which("pipx"):
+                packages.append("pipx")
+        elif tool == "flashthing-cli":
+            if not shutil.which("cargo"):
+                packages.append("rust" if MAC else "cargo")
+            packages.extend(["libusb", "pkgconf"] if MAC else
+                            ["libusb-1.0-0-dev", "pkg-config", "build-essential"])
+        elif tool == "docker" and MAC:
+            commands.append(["brew", "install", "--cask", "docker-desktop"])
+        else:
+            packages.append({"grealpath": "coreutils", "docker": "docker.io"}.get(tool, tool))
+    if MAC:
+        if (packages or commands) and not shutil.which("brew"):
+            raise Stop("Install Homebrew from https://brew.sh and rerun Dashie.")
+        if packages:
+            commands.insert(0, ["brew", "install", *packages])
+    elif packages:
+        if not shutil.which("apt-get"):
+            raise Stop("Install these dependencies manually and retry: " + ", ".join(missing))
+        prefix = [] if os.geteuid() == 0 else ["sudo"]
+        commands.extend([prefix + ["apt-get", "update"], prefix + ["apt-get", "install", *packages]])
+    if kas:
+        commands.append(["pipx", "install", "kas==5.5"])
+    if flasher:
+        commands.append(["cargo", "install", "--locked", "flashthing-cli"])
+    print("Proposed installation commands")
+    for cmd in commands:
+        print(" ", shlex.join(cmd))
+    approve("Install these dependencies?")
+    for cmd in commands:
+        run(*cmd)
+
+
+def dependencies(flash=False, inspect=False):
+    if engine() not in ("docker", "podman"):
+        raise Stop("Choose docker or podman for KAS_CONTAINER_ENGINE.")
+    missing = requirements(flash)
+    if missing:
+        print("Missing tools:", ", ".join(missing))
+        if inspect:
+            raise Stop("Run ./dashie deps" + (" --flash" if flash else "") + " to install.")
+        install(missing)
+        remaining = requirements(flash)
+        if remaining:
+            raise Stop("Still unavailable on PATH: " + ", ".join(remaining))
+    if flash:
+        print("FlashThing CLI found.")
+        return
+    if not ready(engine()):
+        if MAC and not inspect:
+            approve("Start Docker Desktop? Complete any first-run prompts in Docker.")
+            run("open", "-a", "Docker")
+            for _ in range(60):
+                time.sleep(2)
+                if ready("docker"):
+                    break
+            else:
+                raise Stop("Docker Desktop is not ready. Check docker info and retry.")
+        else:
+            raise Stop(f"Check '{engine()} info' as your current user before building.")
+    print("Build tools and container engine ready.")
+
+
+def prepare():
+    if not shutil.which("git"):
+        raise Stop("Git is required. Run ./dashie deps.")
+    if not (BSP / ".git").is_dir():
+        run("git", "init", "-q", BSP)
+    rev = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+                         cwd=BSP, stdout=subprocess.PIPE, text=True)
+    if rev.returncode:
+        run("git", "fetch", "--depth", "1",
+            "https://github.com/JoeyEamigh/yocto-superbird.git", PIN, cwd=BSP)
+        run("git", "checkout", "--detach", PIN, cwd=BSP)
+    elif rev.stdout.strip() != PIN or subprocess.run(
+            ["git", "diff", "--quiet", "HEAD"], cwd=BSP).returncode:
+        raise Stop("Unexpected BSP checkout. Move .build/superbird aside and retry.")
+    overlay = BSP / "meta-dashie"
+    if overlay.exists():
+        shutil.rmtree(overlay)
+    shutil.copytree(ROOT / "image/meta-dashie", overlay, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(ROOT / "image/kas/dashie.yml", BSP / "kas/dashie.yml")
+    print("Prepared Dashie on", PIN)
+
+
+def archive():
+    build = BSP / "build"
+    if not MAC and os.environ.get("YOCTO_BUILD_DIR"):
+        build = BSP / os.environ["YOCTO_BUILD_DIR"]
+    return build / "tmp/deploy/images/superbird" / ARCHIVE
+
+
+def verify(path=None, expected=None):
+    path = path or archive()
+    if not path.is_file():
+        raise Stop(f"Missing {path}. Run ./dashie build.")
+    if path.resolve().parent != path.parent.resolve():
+        raise Stop("Installer link points outside the image directory.")
+    boot = {"filePath": "superbird-boot.bin"}
+    steps = [
+        {"type": "bulkcmd", "value": "amlmmc key"},
+        {"type": "writeBootPartition", "value": {"hwpart": 1, "data": boot}},
+        {"type": "writeBootPartition", "value": {"hwpart": 2, "data": boot}},
+        {"type": "writeUserArea", "value": {"lba": 0, "data": {"filePath": "superbird.wic"},
+                                             "sparse": True}},
+    ]
+    print("Checking installer", path, flush=True)
+    checksum = digest(path)
+    if expected and checksum != expected:
+        raise Stop("Release SHA-256 mismatch. The download was discarded.")
+    with zipfile.ZipFile(path) as z:
+        if sorted(z.namelist()) != ["meta.json", "superbird-boot.bin", "superbird.wic"]:
+            raise Stop("Unexpected archive contents.")
+        if any(not item.file_size for item in z.infolist()) or z.getinfo("meta.json").file_size > 65536:
+            raise Stop("Invalid payload or metadata size.")
+        meta = json.loads(z.read("meta.json"))
+        if (not isinstance(meta, dict) or meta.get("name") != "dashie-image"
+                or meta.get("metadataVersion") != 2 or meta.get("steps") != steps):
+            raise Stop("Unexpected image identity or flash instructions.")
+        if z.testzip():
+            raise Stop("Installer CRC check failed.")
+    print("SHA-256", checksum)
+    return path, checksum
+
+
+def build():
+    releases.RECEIPT.unlink(missing_ok=True)
+    commit = releases.clean_commit()
+    prepare()
+    if MAC:
+        os.environ["KAS_CONTAINER_ENGINE"] = "docker"
+        os.environ.setdefault("YOCTO_LOWMEM", "1")
+        run("just", "macos-setup", cwd=BSP)
+    run("just", "build", "dashie", cwd=BSP)
+    if MAC:
+        # Upstream suppresses pull-deploy failures. Require a successful sync.
+        run("just", "pull-deploy", cwd=BSP)
+    result = verify()
+    releases.record_build(commit, result[1])
+    return result
+
+
+def usb_targets():
+    if MAC:
+        tree = plistlib.loads(subprocess.check_output(["ioreg", "-a", "-p", "IOUSB", "-l"]))
+        stack = tree if isinstance(tree, list) else [tree]
+        while stack:
+            node = stack.pop()
+            stack.extend(node.get("IORegistryEntryChildren", []))
+            if (node.get("idVendor"), node.get("idProduct")) == (0x1b8e, 0xc003):
+                yield f"USB port {node['locationID']:08x}", node.get("USB Product Name")
+    else:
+        for vendor in Path("/sys/bus/usb/devices").glob("*/idVendor"):
+            device = vendor.parent
+            if vendor.read_text().strip() == "1b8e" and (device / "idProduct").read_text().strip() == "c003":
+                yield device.name, (device / "product").read_text().strip()
+
+
+def target():
+    devices = list(usb_targets())
+    if len(devices) != 1 or devices[0][1] != "GX-CHIP":
+        raise Stop("Expected exactly one GX-CHIP recovery device (1b8e:c003).")
+    return devices[0][0]
+
+
+def flash(verified=None):
+    if not FLASH_VALIDATED:
+        raise Stop(HOLD)
+    path, checksum = verified or verify()
+    dependencies(flash=True)
+    print("Disconnect other recovery devices. Hold buttons 1 and 4 while connecting the Car Thing.")
+    ask("Press Enter when connected. ")
+    port = target()
+    print(f"Recovery device on {port}. Verify this is the intended Car Thing.")
+    print(f"Writing {path.name} (SHA-256 {checksum}) will erase user storage and overwrite boot0 and boot1.")
+    print("Continue only with a tested recovery path and complete backups.")
+    if ask("Type FLASH to erase and install Dashie, or press Enter to cancel. ") != "FLASH":
+        raise Stop("Flash cancelled.")
+    if digest(path) != checksum or target() != port:
+        raise Stop("Installer or device changed. Flash cancelled.")
+    run("flashthing-cli", path)
+
+
+def find_release(tag=None, guided=False):
+    client = releases.GitHub()
+    try:
+        release = client.find(tag)
+    except releases.AccessError:
+        if not guided or client.use_gh:
+            raise
+        if ask("Private or inaccessible repository. Sign in with GitHub CLI? [y/N] ").lower() not in ("yes", "y"):
+            raise
+        if not shutil.which("gh"):
+            install(["gh"])
+        run("gh", "auth", "login", "--hostname", "github.com")
+        client = releases.GitHub()
+        release = client.find(tag)
+    return client, release
+
+
+def guided(url, source=False, tag=None):
+    print("Dashie • Home Assistant check, image verification and USB installation")
+    if not FLASH_VALIDATED:
+        print("Hardware testing is pending. This run will stop after verifying the image.")
+    release = None
+    if not source:
+        try:
+            client, release = find_release(tag, guided=True)
+        except (releases.ReleaseError, OSError, subprocess.CalledProcessError) as exc:
+            if tag:
+                raise
+            print("Release lookup failed.", exc)
+        else:
+            if not release:
+                print("No stable release is available yet.")
+        if not release:
+            approve("Build locally instead? This downloads build tools and can take hours.")
+    if not release:
+        dependencies()
+    action = "download" if release else "build"
+    while True:
+        try:
+            setup_pc.check(url)
+            break
+        except (PermissionError, FileNotFoundError):
+            raise
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            print(f"Home Assistant check failed ({exc}).")
+            url = ask(f"Enter another full URL, or press Enter to {action} only. ")
+            if not url:
+                break
+    result = client.download(release, verify) if release else build()
+    if not FLASH_VALIDATED:
+        print(HOLD)
+        return
+    if url:
+        flash(result)
+        print("Wait for the Dashie address screen. Keep the USB data cable connected.")
+        port = ask("Dashie Setup serial port (Enter to configure on the touchscreen instead): ")
+        if port:
+            setup_pc.setup(port)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="./dashie", description="No arguments starts guided setup.")
+    commands = parser.add_subparsers(dest="command")
+    for name, help_text in [("run", "guided setup"), ("check", "check Home Assistant from this computer")]:
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("url", nargs="?", default=setup_pc.DEFAULT_URL)
+        if name == "run":
+            choice = command.add_mutually_exclusive_group()
+            choice.add_argument("--source", action="store_true", help="skip GitHub and compile locally")
+            choice.add_argument("--tag", help="use a specific published version, including a prerelease")
+    download = commands.add_parser("download", help="download and verify a release without building")
+    download.add_argument("tag", nargs="?", help="defaults to the latest stable version")
+    release = commands.add_parser("release", help="upload the local build as a GitHub draft")
+    release.add_argument("tag", help="new version, e.g. v0.1.0")
+    release.add_argument("--publish", action="store_true", help="publish immediately instead of drafting")
+    release.add_argument("--prerelease", action="store_true", help="exclude from stable downloads")
+    for name, help_text in [("doctor", "inspect dependencies"), ("deps", "offer to install dependencies")]:
+        commands.add_parser(name, help=help_text).add_argument("--flash", action="store_true",
+                                                               help="check flash tools only")
+    commands.add_parser("prepare", help="prepare the pinned board sources")
+    commands.add_parser("build", help="check tools, compile and verify the image")
+    commands.add_parser("verify", help="check the local installer ZIP")
+    commands.add_parser("flash", help="install the verified image (currently on hold)")
+    commands.add_parser("setup", help="send the checked URL to Dashie").add_argument("port")
+    args = parser.parse_args(sys.argv[1:] or ["run"])
+    if args.command == "run":
+        guided(args.url, args.source, args.tag)
+    elif args.command == "download":
+        client, release = find_release(args.tag, guided=True)
+        if not release:
+            raise Stop("No stable release is available. Use ./dashie build to compile locally.")
+        client.download(release, verify)
+    elif args.command == "release":
+        releases.publish(args.tag, verify(), approve, run, args.publish, args.prerelease)
+    elif args.command == "check":
+        setup_pc.check(args.url)
+        print("After flashing, run ./dashie setup PORT on the address screen.")
+    elif args.command == "setup":
+        setup_pc.setup(args.port)
+    elif args.command in ("doctor", "deps"):
+        dependencies(args.flash, inspect=args.command == "doctor")
+    elif args.command == "build":
+        dependencies()
+        build()
+    else:
+        {"prepare": prepare, "verify": verify, "flash": flash}[args.command]()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("Cancelled.")
+    except (Stop, releases.ReleaseError, OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile,
+            http.client.HTTPException, termios.error) as exc:
+        sys.exit(f"Dashie stopped. {exc}")

@@ -1,0 +1,17 @@
+# Generated workspaces, local setup and hardware captures
+/.build/
+/private/
+/dist/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.pem
+*.key
+*.img
+*.img.zst
+*.wic
+*.zip
+*.log
+*.bundle
+.DS_Store

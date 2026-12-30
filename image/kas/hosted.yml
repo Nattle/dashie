@@ -1,0 +1,11 @@
+header:
+  version: 18
+
+local_conf_header:
+  hosted: |
+    BB_NUMBER_THREADS = "4"
+    PARALLEL_MAKE = "-j 4"
+    DL_DIR = "${TOPDIR}/../ci-cache/downloads"
+    SSTATE_DIR = "${TOPDIR}/../ci-cache/sstate"
+    CCACHE_TOP_DIR = "${TOPDIR}/../ci-cache/ccache"
+    BB_DISKMON_DIRS = "STOPTASKS,${TMPDIR},8G,100K HALT,${TMPDIR},4G,50K"

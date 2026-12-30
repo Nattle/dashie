@@ -1,0 +1,26 @@
+[Unit]
+Description=Dashie Bluetooth dashboard
+Wants=bluetooth.service superbird-weston.service systemd-networkd.service systemd-resolved.service systemd-timesyncd.service
+After=bluetooth.service superbird-weston.service systemd-networkd.service
+StartLimitIntervalSec=0
+
+[Service]
+User=dashie
+Group=dashie
+SupplementaryGroups=video render
+StateDirectory=dashie
+StateDirectoryMode=0700
+RuntimeDirectory=dashie
+Environment=HOME=/var/lib/dashie
+Environment=XDG_RUNTIME_DIR=/run/dashie
+Environment=WAYLAND_DISPLAY=/run/weston/wayland-1
+Environment=GDK_BACKEND=wayland
+UMask=0077
+NoNewPrivileges=yes
+ExecStartPre=+/usr/libexec/dashie-socket
+ExecStart=/usr/libexec/dashie/kiosk.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
