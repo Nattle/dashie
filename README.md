@@ -44,16 +44,17 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
 | `./dashie logs [options]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
+| `./dashie clean [--all] [--dry-run]` | [Reclaim build space](#reclaim-build-space) or preview cleanup |
 | `./dashie verify` | Inspect the existing full installer |
 | `./dashie flash` | Reserved for installation after hardware validation |
 | `./dashie setup PORT` | Hand off the saved URL to an already running Dashie setup screen |
 
 ## What you need at home
 
-```text
-Car Thing  ── Bluetooth Classic PAN ──►  Network Access Point  ──►  Home Assistant
-              IP over BNEP               on the HA machine
-                                         or a LAN appliance
+```mermaid
+flowchart LR
+    CT["Car Thing running Dashie"] <-->|Bluetooth Classic PAN| NAP["Network access point"]
+    NAP <-->|Local network| HA["Home Assistant"]
 ```
 
 The access point (NAP) is the other end of the Bluetooth link. It can run on the machine hosting Home Assistant. No laptop, VM, USB network, cloud account or dashboard relay is part of the runtime design. A Bluetooth adapter used for BLE sensors alone doesn't provide this service.
@@ -118,6 +119,19 @@ Run `./dashie logs` to see the most recent BitBake console log containing errors
 Use `--tasks` to extract compiler and unpack errors from the individual task logs. Use `--previous` for the second newest run with errors when a retry has already failed. Older task logs may have been removed by a retry.
 
 After fixing the cause, rerun `./dashie build`. Keep the Docker volume `carthing-yocto` on macOS or the same build directory on Linux (default `.build/superbird/build`, configurable via `YOCTO_BUILD_DIR`). Preparation preserves unchanged Dashie inputs. BitBake checks completed tasks and can skip work throughout the queue. The progress number includes skipped tasks. Look for `Tasks Summary` at the end or use `./dashie logs --latest` to count logged task starts and `do_compile` starts so far. A compile task can itself reuse earlier compiler output.
+
+### Reclaim build space
+
+Wait for the build to finish. If you plan to retry a failed build, keep its progress by running `./dashie build` again without cleaning first.
+
+| Preview | Remove after confirmation | Scope |
+| --- | --- | --- |
+| `./dashie clean --dry-run` | `./dashie clean` | Remove BitBake’s `tmp` tree including logs, intermediate files, deployed images and the Mac deploy mirror. Also remove the local build receipt. Keep downloads and reusable caches. |
+| `./dashie clean --all --dry-run` | `./dashie clean --all` | Also remove the default build directory, downloaded layer checkouts, compiler and CI caches, cached releases and recovery tools. On macOS this deletes the entire `carthing-yocto` Docker volume. |
+
+**Mac users** should start Docker Desktop and check the Docker context shown in the preview. All checkouts using that volume share the same build data. Both modes leave Docker images and installed host utilities alone. On Linux, Dashie refuses cleanup when `YOCTO_BUILD_DIR` points outside the default build directory.
+
+Both modes keep device backups, extracted firmware, private installers and the saved dashboard address in their standard locations. **Before deleting the checkout itself**, copy anything you need from `.build/` and any older `private/` directory to secure storage elsewhere.
 
 ### Build output
 

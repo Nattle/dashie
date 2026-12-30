@@ -36,6 +36,72 @@ class Installer(unittest.TestCase):
         self.addCleanup(patch.stop)
         return patch.start()
 
+    def test_cleanup_scopes_and_private_data(self):
+        base = self.root.parent
+        outputs = ["superbird/build/tmp/deploy/image.zip", "local-build.json"]
+        caches = ["superbird/build/downloads/source", "superbird/build/sstate-cache/task",
+                  "superbird/ccache/object", "releases/zip", "superbird/sources/layer", "tools/usb"]
+        keep = ["firmware/car-thing/patch.hcd", "superbird/dashie-local/brcm/patch.hcd",
+                "backups/emmc.img.partial", "private/car-thing/dashie-local.zip", "checked-url"]
+        for name in outputs + caches + keep:
+            path = base / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.ask.return_value = "yes"
+        with mock.patch.object(cli, "MAC", False), mock.patch.dict(cli.os.environ, YOCTO_BUILD_DIR=""):
+            with mock.patch.object(sys, "argv", ["./dashie", "clean"]):
+                cli.main()
+            for name in outputs:
+                self.assertFalse((base / name).exists())
+            for name in caches + keep:
+                self.assertTrue((base / name).exists())
+            cli.clean(True, False)
+            for name in caches:
+                self.assertFalse((base / name).exists())
+            for name in keep:
+                self.assertTrue((base / name).exists())
+        self.run_cmd.assert_not_called()
+
+    def test_clean_preview_and_cancellation(self):
+        out = self.root / "build"
+        out.mkdir()
+        self.ask.return_value = "no"
+        with mock.patch.object(subprocess, "check_output", side_effect=["desktop", "carthing-yocto"] * 2):
+            with mock.patch.object(sys, "argv", ["./dashie", "clean", "--all", "--dry-run"]):
+                cli.main()
+            self.ask.assert_not_called()
+            with self.assertRaisesRegex(cli.Stop, "Cancelled"):
+                cli.clean(True, False)
+        self.run_cmd.assert_not_called()
+        self.assertTrue(out.exists())
+
+    def test_clean_rejects_redirected_paths(self):
+        self.ask.return_value = "yes"
+        (self.root / "build").symlink_to(self.root.parent)
+        with self.assertRaisesRegex(cli.Stop, "symlink"):
+            cli.clean(False, False)
+        with mock.patch.object(cli, "MAC", False), mock.patch.dict(cli.os.environ, YOCTO_BUILD_DIR="/"):
+            with self.assertRaisesRegex(cli.Stop, "YOCTO_BUILD_DIR"):
+                cli.clean(True, False)
+        self.ask.assert_not_called()
+
+    def test_mac_cleanup_volume(self):
+        self.ask.return_value = "yes"
+        docker = ["desktop", "carthing-yocto", "desktop"]
+        with mock.patch.object(subprocess, "check_output", side_effect=["desktop", "carthing-yocto-other"]):
+            cli.clean(True, False)
+        self.ask.assert_not_called()
+        with mock.patch.object(subprocess, "check_output", side_effect=docker + ["container"]):
+            with self.assertRaisesRegex(cli.Stop, "in use"):
+                cli.clean(False, False)
+        self.run_cmd.assert_not_called()
+        with mock.patch.object(subprocess, "check_output", side_effect=(docker + [""]) * 2):
+            cli.clean(False, False)
+            self.assertIn("volume-nocopy", " ".join(self.run_cmd.call_args.args))
+            self.assertTrue(self.run_cmd.call_args.args[-1].endswith("/build/build/tmp"))
+            cli.clean(True, False)
+            self.run_cmd.assert_called_with("docker", "volume", "rm", "carthing-yocto")
+
     def fixture(self, *, extra=False):
         path = cli.archive()
         path.parent.mkdir(parents=True, exist_ok=True)

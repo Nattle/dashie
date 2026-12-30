@@ -1,5 +1,6 @@
 """Guided host setup, image build and guarded USB installation."""
 import argparse
+import fcntl
 import http.client
 import json
 import os
@@ -189,6 +190,67 @@ def build_dir():
     if not MAC and os.environ.get("YOCTO_BUILD_DIR"):
         build = BSP / os.environ["YOCTO_BUILD_DIR"]
     return build
+
+
+def clean(full, dry_run):
+    if build_dir() != BSP / "build":
+        raise Stop("Custom YOCTO_BUILD_DIR detected. Clean that directory manually.")
+    base = BSP.parent
+    targets = [BSP / ("build" if full else "build/tmp"), base / "local-build.json"]
+    if full:
+        targets.extend(BSP / name for name in ("sources", "ccache", "ci-cache", "ci-snapshot"))
+        targets.extend([base / "releases", base / "tools"])
+
+    def check_paths():
+        for path in targets:
+            candidate = base
+            for part in ("", *path.relative_to(base).parts):
+                candidate = candidate / part
+                if candidate.is_symlink() or candidate.is_mount():
+                    raise Stop(f"Refusing to clean through a symlink or mount point at {candidate}")
+
+    check_paths()
+    paths = [path for path in targets if path.exists()]
+    action = "Would remove" if dry_run else "Remove"
+    volume = "carthing-yocto"
+    docker = None
+    if MAC:
+        try:
+            context = subprocess.check_output(["docker", "context", "show"], text=True).strip()
+            volumes = subprocess.check_output(["docker", "volume", "ls", "--format", "{{.Name}}"],
+                                              text=True).splitlines()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise Stop("Could not check the build volume. Start Docker Desktop and retry.") from exc
+        if volume in volumes:
+            scope = "entire volume" if full else "/build/build/tmp"
+            print(f"{action} {scope} from Docker volume {volume} ({context}, shared across checkouts).")
+            if full:
+                docker = ["docker", "volume", "rm", volume]
+            else:
+                docker = ["docker", "run", "--rm", "--network", "none", "--mount",
+                          f"type=volume,src={volume},dst=/build,volume-nocopy",
+                          "alpine", "sh", "-ec", "test ! -L /build/build && rm -rf /build/build/tmp"]
+    for path in paths:
+        print(action, path)
+    if not paths and not docker:
+        print("Nothing to clean.")
+        return
+    if dry_run:
+        return
+    approve("Remove the listed build data? Any unfinished build progress will be lost.")
+    check_paths()
+    if docker:
+        if subprocess.check_output(["docker", "context", "show"], text=True).strip() != context:
+            raise Stop("Docker context changed during confirmation. Retry cleanup.")
+        if subprocess.check_output(["docker", "ps", "-aq", "--filter", f"volume={volume}"], text=True).strip():
+            raise Stop(f"Docker volume {volume} is in use. Stop the build and retry.")
+        run(*docker)
+    for path in paths:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    print("Cleanup complete.")
 
 
 def logs(latest, full, previous=False, tasks=False):
@@ -451,6 +513,10 @@ def main():
         "archive", nargs="?", type=Path, help="generic release ZIP (default: local build)")
     commands.add_parser("prepare", help="prepare the pinned board sources")
     commands.add_parser("build", help="check tools, compile and verify the image")
+    cleanup = commands.add_parser("clean", help="remove build outputs and logs after confirmation",
+                                  allow_abbrev=False)
+    cleanup.add_argument("--all", action="store_true", help="also remove caches, layer clones and the Mac build volume")
+    cleanup.add_argument("--dry-run", action="store_true", help="list what would be removed without deleting anything")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
     selection = log.add_mutually_exclusive_group()
     selection.add_argument("--previous", action="store_true", help="show the second newest log with errors")
@@ -462,7 +528,21 @@ def main():
     commands.add_parser("flash", help="install the verified image (currently on hold)")
     commands.add_parser("setup", help="send the checked URL to Dashie").add_argument("port")
     args = parser.parse_args(sys.argv[1:] or ["run"])
-    if args.command == "run":
+    if args.command in ("run", "build", "prepare", "clean"):
+        with (ROOT / "dashie").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Stop("Another setup, build or cleanup is running in this checkout.")
+            dispatch(args)
+    else:
+        dispatch(args)
+
+
+def dispatch(args):
+    if args.command == "clean":
+        clean(args.all, args.dry_run)
+    elif args.command == "run":
         guided(args.url, args.source, args.tag)
     elif args.command == "download":
         client, release = find_release(args.tag, guided=True)
