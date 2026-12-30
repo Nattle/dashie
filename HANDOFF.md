@@ -29,7 +29,7 @@ FlashThing 0.6.0 reported both 2 MiB boot writes and reached the sparse user-are
 
 A delayed USB reply contained `success`. After re-entering mask ROM and loading the monitor again, both 2 MiB boot payloads matched the private installer byte for byte. Four 4 KiB user-area reads at 0, 4, 128 and 1,024 MiB returned zeros. The primary GPT signature was absent. These samples cannot establish the state of the entire erased range.
 
-The operator prepared a non-sparse WIC-only ZIP with `./dashie user-area`. FlashThing reported all 1,430,275,072 bytes written in 204.2 seconds and returned `done!`. This retry omitted the boot partitions and bulk erase. Full WIC readback and cold boot remain unverified. Keep public flashing disabled.
+The operator prepared a non-sparse WIC-only ZIP with `./dashie user-area`. FlashThing reported all 1,430,275,072 bytes written in 204.2 seconds and returned `done!`. This retry omitted the boot partitions and bulk erase. The operator read back the full 1,430,275,072-byte WIC range in 104.2 seconds. Its SHA-256 matched the personalized WIC. This verifies the written range and the earlier checks covered both boot payloads. Cold boot, setup and restoration remain unverified. Keep public flashing disabled.
 
 ## Shared-state audit
 
