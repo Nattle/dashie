@@ -1,6 +1,6 @@
 name: Dashie PAN
 slug: dashie_pan
-version: "0.1.1"
+version: "0.1.2"
 description: Pair a Dashie Car Thing directly with this Home Assistant host over Bluetooth Classic.
 url: https://github.com/Nattle/dashie
 arch:

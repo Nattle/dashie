@@ -1,3 +1,7 @@
+# 0.1.2
+
+- Show Home Assistant and Proxmox troubleshooting steps when Dashie cannot find a local Bluetooth adapter.
+
 # 0.1.1
 
 - Add the Dashie logo to the Home Assistant app store and pairing page.

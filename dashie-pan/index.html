@@ -17,10 +17,30 @@ button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12
 #badge{color:#79edcc;font-weight:600}
 #digits{font:600 42px monospace;letter-spacing:.15em;margin:16px 0}
 #error{color:#ffd399}
+#adapter-help summary{cursor:pointer;color:#79edcc;font-weight:650}
+#adapter-help ol{padding-left:1.3em}
+#adapter-help li{margin:.65em 0}
 </style>
 <main>
 <header><h1><img src="icon.png" alt="" width="48" height="48">Dashie</h1><span id="badge">Checking…</span></header>
 <p id="error" role="alert"></p>
+<section id="adapter-help" hidden>
+<h2>Check Bluetooth in Home Assistant</h2>
+<ol>
+<li>Open <strong>Settings → Devices &amp; services → Bluetooth</strong>. Look for a local adapter such as <code>hci0</code>. A Bluetooth Low Energy proxy alone can’t provide a Classic network connection.</li>
+<li>In <strong>Dashie PAN → Configuration</strong>, set <code>adapter</code> to <code>auto</code> for one radio. For multiple radios, select the matching adapter name. Save and restart the app if you changed it.</li>
+<li>If the adapter says <strong>Online</strong> but Bluetooth says <strong>Failed setup</strong>, check <strong>Settings → System → Logs</strong> for Bluetooth errors. Dashie needs the host Bluetooth service (BlueZ) to report the adapter.</li>
+</ol>
+<details>
+<summary>Running Home Assistant in Proxmox?</summary>
+<ol>
+<li>On the Proxmox host, run <code>lsusb</code> to identify the Bluetooth radio and its vendor and product IDs.</li>
+<li>Select the Home Assistant VM and check <strong>Hardware</strong> for that USB device. If missing, choose <strong>Add → USB Device</strong> and select the radio by ID or physical port. This gives the VM exclusive use of the radio.</li>
+<li>If you attached the radio while the VM was running and it still isn’t detected, shut down the VM gracefully and start it again. Home Assistant and automations will be unavailable briefly.</li>
+</ol>
+</details>
+<p>Dashie checks again every 15 seconds. Keep this page open.</p>
+</section>
 <div id="ready" hidden>
 <section>
 <h2 id="name"></h2><small id="address"></small>
@@ -49,6 +69,7 @@ let token, timer, last, busy = false;
 function draw(s) {
   token = s.token;
   el('error').textContent = s.error || s.alert || '';
+  el('adapter-help').hidden = !s.error?.startsWith('No local Bluetooth adapter.');
   if (s.alert) return;
   el('badge').textContent = s.error ? 'Retrying…' : s.seconds ? s.seconds + 's left' : 'Ready';
   el('ready').hidden = !!s.error;
@@ -102,6 +123,7 @@ async function update(command, key) {
     if (!response.ok) throw Error();
     draw(await response.json());
   } catch {
+    el('adapter-help').hidden = true;
     el('ready').hidden = true;
     el('badge').textContent = 'Reconnecting…';
     el('error').textContent = 'Waiting for the Home Assistant app.';
