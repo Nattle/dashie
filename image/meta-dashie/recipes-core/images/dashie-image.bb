@@ -16,6 +16,8 @@ python () {
 # Catch accidental reintroduction via an alternative firmware package.
 ROOTFS_POSTPROCESS_COMMAND += "dashie_check_radio;"
 dashie_check_radio() {
+    [ -x "${IMAGE_ROOTFS}${libexecdir}/dashie-load-bt" ] || bbfatal "Missing executable Bluetooth patch loader"
+    [ -f "${IMAGE_ROOTFS}${systemd_system_unitdir}/superbird-bluetooth.service.d/firmware.conf" ] || bbfatal "Missing Bluetooth firmware service override"
     fw="${IMAGE_ROOTFS}${nonarch_base_libdir}/firmware/brcm/BCM20703A2.hcd"
     [ "$(readlink "$fw")" = /run/dashie-bt/patch.hcd ] || bbfatal "Expected external Car Thing firmware"
 }

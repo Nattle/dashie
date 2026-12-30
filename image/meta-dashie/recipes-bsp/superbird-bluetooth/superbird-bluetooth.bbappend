@@ -18,4 +18,8 @@ RuntimeDirectoryMode=0700
 ExecStartPre=/usr/libexec/dashie-load-bt
 CONF
 }
-FILES:${PN} += "${nonarch_base_libdir}/firmware/brcm/BCM20703A2.hcd ${systemd_system_unitdir}/superbird-bluetooth.service.d"
+FILES:${PN} += " \
+    ${libexecdir}/dashie-load-bt \
+    ${nonarch_base_libdir}/firmware/brcm/BCM20703A2.hcd \
+    ${systemd_system_unitdir}/superbird-bluetooth.service.d \
+"
