@@ -21,13 +21,15 @@ The generic `dashie-image-superbird-flashthing.zip` passed the installer checks 
 
 The Mac USB recovery test used FlashThing CLI 0.6.0 to load the RAM monitor. The vendor monitor returned only a success status for `mmc info` and rejected `help mmc`. The operator selected hardware partitions 0, 1 and 2 in turn and read the first 4 KiB twice through PyUSB. Each pair matched, the three samples differed, and the user-area sample matched the prior backup. Reselecting the user area succeeded. The monitor rejected the tested EXT_CSD reads and `mmc partconf 1`.
 
-The private installer contained a 2,097,152-byte boot payload and a sector-aligned 1,430,275,072-byte WIC image with env, both boot/root pairs and bandaid. The WIC fits the 3,959,422,976-byte user area. The last 4 KiB of the intended 2 MiB boot range was readable on both boot0 and boot1. The monitor then confirmed user-area selection. These checks establish sample reads only. Boot settings, write access, post-flash readback, restoration and cold boot remain unverified.
+The private installer contained a 2,097,152-byte boot payload and a sector-aligned 1,430,275,072-byte WIC image with env, both boot/root pairs and bandaid. The WIC fits the 3,959,422,976-byte user area. The last 4 KiB of the intended 2 MiB boot range was readable on both boot0 and boot1. The monitor then confirmed user-area selection. These checks establish sample reads only. Boot settings, restoration and cold boot remain unverified.
 
 ### Interrupted first flash
 
 FlashThing 0.6.0 reported both 2 MiB boot writes and reached the sparse user-area erase at LBA 0 (2,793,472 sectors). About 10.1 seconds later it returned a USB timeout. This is consistent with the 10-second command timeout in `src/usb.rs`. The erase result is unknown. The sparse path in `src/aml.rs` waits for erase success before streaming any WIC data. Treat the device as partially flashed.
 
-Before retrying, check monitor responsiveness, account for any delayed USB reply, compare both boot partitions against the private ZIP and inspect the user area. Avoid repeating the full flash. If both boot payloads match, evaluate a user-area-only non-sparse write followed by readback. This recovery path is untested. Keep public flashing disabled.
+A delayed USB reply contained `success`. After re-entering mask ROM and loading the monitor again, both 2 MiB boot payloads matched the private installer byte for byte. Four 4 KiB user-area reads at 0, 4, 128 and 1,024 MiB returned zeros. The primary GPT signature was absent. These samples cannot establish the state of the entire erased range.
+
+Avoid repeating the full flash. The next test uses the offline `./dashie user-area` preparation command to produce a non-sparse WIC-only ZIP. Verify the full WIC span by readback before normal boot. The user-area retry and cold boot remain untested. Keep public flashing disabled.
 
 ## Shared-state audit
 

@@ -38,6 +38,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
 | `./dashie check [URL]` | Check and save the dashboard address |
 | `./dashie firmware --usb` | Experimental recovery-mode user-area backup and Bluetooth patch extraction |
+| `./dashie user-area --generic-sha256 HASH --boot-sha256 HASH` | Prepare a private user-area-only ZIP offline for interrupted-flash testing |
 | `./dashie personalize [ZIP]` | Make a private installer from a generic ZIP or the latest local build |
 | `./dashie firmware FILE` | Recover and verify the Bluetooth patch from a private backup |
 | `./dashie firmware --ssh USER@HOST` | Read the patch from an existing SSH session target |
@@ -236,6 +237,10 @@ Local release builds always use the official Yocto mirror, regardless of `DASHIE
 The build records the release profile, source commit and verified ZIP digest in `.build/local-build.json`. The release command checks all three, rejects existing tags and asks before uploading. Use `--prerelease` for a test release with a plain version tag. Use `--publish` only when ready to skip draft review. Each asset must be [under 2 GiB](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
 
 ## Before releasing an installer
+
+For an interrupted first flash on test hardware, `./dashie user-area` is an experimental **offline** preparation step. Use it only after independently reading back both 2 MiB boot payloads and confirming identical SHA-256 digests. Supply that digest with `--boot-sha256` and the original local build ZIP digest with `--generic-sha256`. Keep the original generic ZIP, `dashie-local.zip` and cached Bluetooth patch in place. The command checks the supplied digests and compares the entire personalized WIC with the original plus the verified patch. It cannot check the connected device.
+
+The private output `.build/private/car-thing/dashie-user-area.zip` contains a single non-sparse write starting at LBA 0. Applying it overwrites user storage including the partition table. It leaves the hardware boot partitions alone. Preparation does not flash anything. If preparation fails, any earlier ZIP may still exist. Do not use it.
 
 **Do not flash the experimental ZIP on a device you rely on.** The [full installer](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/classes/mainline-flashthing.bbclass) replaces the eMMC user layout and both hardware boot partitions. A backup of the eMMC user area alone cannot restore both boot partitions.
 

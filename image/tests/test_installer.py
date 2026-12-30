@@ -132,7 +132,7 @@ class Installer(unittest.TestCase):
             cli.clean(True, False)
             self.run_cmd.assert_called_with("docker", "volume", "rm", "carthing-yocto")
 
-    def fixture(self, *, extra=False):
+    def fixture(self, *, extra=False, boot=b"test boot", tail=b"test payload"):
         path = cli.archive()
         path.parent.mkdir(parents=True, exist_ok=True)
         steps = [{"type": "bulkcmd", "value": "amlmmc key"}]
@@ -145,7 +145,7 @@ class Installer(unittest.TestCase):
             steps.append({"type": "bulkcmd", "value": "unexpected"})
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("meta.json", json.dumps(dict(name="dashie-image", metadataVersion=2, steps=steps)))
-            z.writestr("superbird-boot.bin", b"test boot")
+            z.writestr("superbird-boot.bin", boot)
             wic = bytearray(131072)
             wic[512:520] = b"EFI PART"
             struct.pack_into("<Q", wic, 584, 2)
@@ -156,7 +156,7 @@ class Installer(unittest.TestCase):
             struct.pack_into("<HI", wic, 5120+26, 7, cli.firmware.SIZE)
             marker = cli.firmware.DEFAULT.marker
             wic[8192:8192+len(marker)] = marker
-            z.writestr("superbird.wic", bytes(wic) + b"test payload")
+            z.writestr("superbird.wic", bytes(wic) + tail)
         return path
 
     def test_personalize_legacy_import_and_reject_private_release(self):
@@ -184,6 +184,42 @@ class Installer(unittest.TestCase):
             new.write_bytes(bytes(fw.SIZE))
             with self.assertRaises(ValueError):
                 fw.load(self.root)
+
+    def test_user_area_offline_retry(self):
+        boot = b"x" * (2 << 20)
+        source = self.fixture(boot=boot, tail=bytes(512))
+        original = cli.digest(source)
+        patch = b"p" * cli.firmware.SIZE
+        cached = cli.firmware.local_path(self.root)
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(patch)
+        boot_hash = hashlib.sha256(boot).hexdigest()
+        with mock.patch.object(cli.firmware, "SHA256", hashlib.sha256(patch).hexdigest()):
+            private, private_hash = cli.personalize(cli.verify())
+            output = private.with_name("dashie-user-area.zip")
+            with self.assertRaisesRegex(cli.Stop, "readback"):
+                cli.prepare_user_area(original, "0" * 64)
+            self.assertFalse(output.exists())
+            cli.prepare_user_area(original, boot_hash)
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(cli.digest(source), original)
+            self.assertEqual(cli.digest(private), private_hash)
+            with zipfile.ZipFile(output) as z, zipfile.ZipFile(private) as local:
+                self.assertEqual(z.namelist(), ["meta.json", "superbird.wic"])
+                steps = json.loads(z.read("meta.json"))["steps"]
+                self.assertEqual(steps, [{"type": "writeUserArea", "value": {
+                    "lba": 0, "sparse": False, "data": {"filePath": "superbird.wic"}}}])
+                items = {key: local.read(key) for key in local.namelist()}
+                self.assertEqual(z.read("superbird.wic"), items["superbird.wic"])
+            previous = cli.digest(output)
+            items["superbird.wic"] = items["superbird.wic"][:-1] + b"x"
+            with zipfile.ZipFile(private, "w") as z:
+                for key, data in items.items():
+                    z.writestr(key, data)
+            with self.assertRaisesRegex(cli.Stop, "differs"):
+                cli.prepare_user_area(original, boot_hash)
+            self.assertEqual(cli.digest(output), previous)
+            self.run_cmd.assert_not_called()
 
     def test_recovery_double_read_and_partial_failure(self):
         reader = mock.Mock()

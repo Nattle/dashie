@@ -1,6 +1,7 @@
 """Guided host setup, image build and guarded USB installation."""
 import argparse
 import fcntl
+import hashlib
 import http.client
 import json
 import os
@@ -10,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import zipfile
@@ -325,7 +327,7 @@ def verify(path=None, expected=None):
     ]
     print("Checking installer", path, flush=True)
     checksum = digest(path)
-    if expected and checksum != expected:
+    if expected is not None and checksum != expected:
         raise Stop("Release SHA-256 mismatch. The download was discarded.")
     with zipfile.ZipFile(path) as z:
         if sorted(z.namelist()) != ["meta.json", "superbird-boot.bin", "superbird.wic"]:
@@ -441,6 +443,72 @@ def personalize(verified):
         raise Stop("Generic installer changed while preparing the local copy.")
     print("Private installer (do not upload):", dest)
     return dest, digest(dest)
+
+
+def prepare_user_area(generic_sha256, boot_sha256):
+    """Prepare a private, non-sparse retry after independent boot readback."""
+    source, _ = verify(expected=generic_sha256)
+    folder = BSP.parent / "private" / firmware.DEFAULT.name
+    private = folder / "dashie-local.zip"
+    dest = folder / "dashie-user-area.zip"
+    patch = firmware.load(BSP)
+    name = "superbird.wic"
+    boot = "superbird-boot.bin"
+    with zipfile.ZipFile(source) as base, zipfile.ZipFile(private) as local:
+        if sorted(local.namelist()) != sorted(base.namelist()) or local.read("meta.json") != base.read("meta.json"):
+            raise Stop("Private installer does not match this build.")
+        size = base.getinfo(name).file_size
+        if size % 512 or size > firmware.DEFAULT.user_bytes or local.getinfo(name).file_size != size:
+            raise Stop("Unexpected user image size.")
+        if base.getinfo(boot).file_size != 2 << 20 or local.getinfo(boot).file_size != 2 << 20:
+            raise Stop("Expected a 2 MiB Car Thing boot payload.")
+        payload = base.read(boot)
+        if hashlib.sha256(payload).hexdigest() != boot_sha256 or local.read(boot) != payload:
+            raise Stop("Boot payload does not match the supplied boot readback.")
+        meta = json.loads(base.read("meta.json"))
+        step = meta["steps"][-1]
+        step["value"]["sparse"] = False
+        header = json.dumps(dict(metadataVersion=2, name="dashie-user-area", version=meta.get("version", "recovery"),
+                                 description="Dashie user area only", steps=[step])).encode()
+        with base.open(name) as image:
+            offset = firmware.slot(image)
+        with local.open(name) as image:
+            if firmware.slot(image, patch) != offset:
+                raise Stop("Firmware slot changed.")
+        print(f"Checking {size} bytes against the original image and verified firmware...", flush=True)
+        with tempfile.TemporaryDirectory(dir=folder) as temp:
+            candidate = Path(temp) / dest.name
+            expected = hashlib.sha256()
+            with zipfile.ZipFile(candidate, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+                candidate.chmod(0o600)
+                out.writestr("meta.json", header)
+                with base.open(name) as raw, local.open(name) as actual, out.open(name, "w", force_zip64=True) as dst:
+                    # The slot sits in the first 16 MiB. Compare the patched prefix,
+                    # then compare all remaining bytes block by block.
+                    prefix = raw.read(offset)
+                    raw.read(len(patch))
+                    block = prefix + patch
+                    while block:
+                        if actual.read(len(block)) != block:
+                            raise Stop("Private image differs outside the verified patch.")
+                        expected.update(block)
+                        dst.write(block)
+                        block = raw.read(firmware.CHUNK)
+                    if actual.tell() != size:
+                        raise Stop("Truncated private image.")
+            with zipfile.ZipFile(candidate) as check:
+                if check.namelist() != ["meta.json", name] or check.read("meta.json") != header:
+                    raise Stop("Invalid retry archive.")
+                written = hashlib.sha256()
+                with check.open(name) as stream:
+                    for block in iter(lambda: stream.read(firmware.CHUNK), b""):
+                        written.update(block)
+                if written.digest() != expected.digest():
+                    raise Stop("Retry image verification failed.")
+            candidate.replace(dest)
+    print("Private ZIP prepared. No device was accessed.", dest)
+    print("WIC SHA-256", expected.hexdigest())
+    print("ZIP SHA-256", digest(dest))
 
 
 def flash(verified=None):
@@ -565,6 +633,9 @@ def main():
     source.add_argument("--usb", action="store_true", help="back up the Car Thing user area in recovery mode")
     commands.add_parser("personalize", help="prepare a private installer without flashing").add_argument(
         "archive", nargs="?", type=Path, help="generic release ZIP (default: local build)")
+    area = commands.add_parser("user-area", help="prepare a private user-area-only recovery ZIP offline")
+    area.add_argument("--generic-sha256", required=True, help="original generic installer SHA-256")
+    area.add_argument("--boot-sha256", required=True, help="matching SHA-256 read back from both boot partitions")
     commands.add_parser("prepare", help="prepare the pinned board sources")
     compile_cmd = commands.add_parser("build", help="check tools, compile and verify the image")
     compile_cmd.add_argument("--release", action="store_true", help="use isolated caches and only the Yocto mirror")
@@ -592,7 +663,7 @@ def main():
     commands.add_parser("flash", help="install the verified image (currently on hold)")
     commands.add_parser("setup", help="send the checked URL to Dashie").add_argument("port")
     args = parser.parse_args(sys.argv[1:] or ["run"])
-    if args.command in ("run", "build", "prepare", "clean"):
+    if args.command in ("run", "build", "prepare", "clean", "user-area"):
         with (ROOT / "dashie").open("rb") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -632,6 +703,8 @@ def dispatch(args):
             firmware.recover(BSP, args.source, args.ssh)
     elif args.command == "personalize":
         personalize(verify(args.archive))
+    elif args.command == "user-area":
+        prepare_user_area(args.generic_sha256, args.boot_sha256)
     elif args.command == "stats":
         selection = "cache" if args.cache else "previous" if args.previous else "latest"
         build_report("build_stats.sh", args.release, selection, args.recipe)
