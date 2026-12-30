@@ -189,7 +189,7 @@ def build_dir():
     return build
 
 
-def logs(latest, full):
+def logs(latest, full, previous=False, tasks=False):
     args = ["sh", "-s", "--", str(build_dir())]
     if MAC:
         subprocess.run(["docker", "volume", "inspect", "carthing-yocto"],
@@ -197,7 +197,9 @@ def logs(latest, full):
         args = ["docker", "run", "--rm", "-i", "--network", "none",
                 "--mount", "type=volume,src=carthing-yocto,dst=/build,readonly,volume-nocopy",
                 "alpine", "sh", "-s", "--", "/build/build"]
-    args.extend(["latest" if latest else "failed", "full" if full else "summary"])
+    selection = "previous" if previous else "latest" if latest else "failed"
+    view = "tasks" if tasks else "full" if full else "summary"
+    args.extend([selection, view])
     with (ROOT / "image/build_logs.sh").open("rb") as script:
         subprocess.run(args, stdin=script, check=True)
 
@@ -384,8 +386,12 @@ def main():
     commands.add_parser("prepare", help="prepare the pinned board sources")
     commands.add_parser("build", help="check tools, compile and verify the image")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
-    log.add_argument("--latest", action="store_true", help="show the newest run even if still building")
-    log.add_argument("--full", action="store_true", help="print the entire BitBake console log")
+    selection = log.add_mutually_exclusive_group()
+    selection.add_argument("--previous", action="store_true", help="show the second newest log with errors")
+    selection.add_argument("--latest", action="store_true", help="show the newest run even if still building")
+    view = log.add_mutually_exclusive_group()
+    view.add_argument("--tasks", action="store_true", help="extract diagnostics from failed task logs")
+    view.add_argument("--full", action="store_true", help="print the entire BitBake console log")
     commands.add_parser("verify", help="check the local installer ZIP")
     commands.add_parser("flash", help="install the verified image (currently on hold)")
     commands.add_parser("setup", help="send the checked URL to Dashie").add_argument("port")
@@ -407,7 +413,7 @@ def main():
     elif args.command in ("doctor", "deps"):
         dependencies(args.flash, inspect=args.command == "doctor")
     elif args.command == "logs":
-        logs(args.latest, args.full)
+        logs(args.latest, args.full, args.previous, args.tasks)
     elif args.command == "build":
         dependencies()
         build()

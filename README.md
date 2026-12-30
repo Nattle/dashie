@@ -36,7 +36,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
 | `./dashie check [URL]` | Check and save the dashboard address |
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
-| `./dashie logs [--latest] [--full]` | Read saved BitBake output without starting another build |
+| `./dashie logs [options]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
 | `./dashie verify` | Inspect the existing full installer |
 | `./dashie flash` | Reserved for installation after hardware validation |
@@ -101,9 +101,13 @@ Run `./dashie logs` to see the most recent BitBake console log containing errors
 
 ```sh
 ./dashie logs
+./dashie logs --tasks
+./dashie logs --previous --tasks
 ./dashie logs --full > failed-build.log
 ./dashie logs --latest
 ```
+
+Use `--tasks` to extract compiler and unpack errors from the individual task logs. Use `--previous` for the second newest run with errors when a retry has already failed. Older task logs may have been removed by a retry.
 
 After fixing the cause, rerun `./dashie build`. Keep the Docker volume `carthing-yocto` on macOS or the same build directory on Linux (default `.build/superbird/build`, configurable via `YOCTO_BUILD_DIR`). Preparation preserves unchanged Dashie inputs. BitBake checks completed tasks and can skip work throughout the queue. The progress number includes skipped tasks. Look for `Tasks Summary` at the end or use `./dashie logs --latest` to count logged task starts and `do_compile` starts so far. A compile task can itself reuse earlier compiler output.
 

@@ -70,7 +70,6 @@ class Installer(unittest.TestCase):
         build = self.root / "build dir"
         logs = build / "tmp/log/cooker/superbird"
         logs.mkdir(parents=True)
-        (logs / "20261230000100.log").write_text("ERROR: old\n")
         (logs / "20261230000200.log").write_text("ERROR: failed unpack\nNOTE: Tasks Summary: 4 failed.\n")
         retry = "NOTE: Running task 1700 of 5659 (a.bb:do_compile)\n"
         (logs / "20261230000300.log").write_text(retry)
@@ -81,6 +80,13 @@ class Installer(unittest.TestCase):
 
         if sys.platform == "darwin":
             self.skipTest("local filesystem log fixture requires Linux")
+        temp = build / "tmp/work/aarch64-linux/llvm-native/22.1.3/temp"
+        temp.mkdir(parents=True)
+        (temp / "log.do_compile.521").write_text("FAILED: test.o\nfatal error: Killed\n" + "other\n"*30)
+        (logs / "20261230000100.log").write_text(
+            "ERROR: old\nERROR: Logfile of failure stored in: "
+            "/build/build/tmp/work/aarch64-linux/llvm-native/22.1.3/temp/log.do_compile.521\n")
+        self.assertIn("fatal error: Killed", report("--previous", "--tasks"))
         failure = report()
         self.assertIn("failed unpack", failure)
         self.assertIn("4 failed", failure)
