@@ -19,6 +19,7 @@ from radio import Radio
 
 TOKEN = secrets.token_hex(32)
 PAGE = Path(__file__).with_name("index.html").read_bytes()
+ICON = Path(__file__).with_name("icon.png").read_bytes()
 
 
 def describe(exc):
@@ -130,6 +131,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?")[0] == "/":
             self.send(PAGE, "text/html; charset=utf-8")
+        elif self.path == "/icon.png":
+            self.send(ICON, "image/png")
         elif self.path == "/state":
             self.dispatch()
         else:

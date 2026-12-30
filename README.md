@@ -1,3 +1,5 @@
+<img src="artwork/dashie.svg" alt="Dashie logo" width="112">
+
 # Dashie
 
 Dashie aims to turn a Spotify Car Thing into a touchscreen for your local Home Assistant dashboard. The intended setup is a single generic image, a Bluetooth pairing prompt and the usual Home Assistant sign-in. After first-boot setup, USB supplies power only.
@@ -203,7 +205,7 @@ New imports go to `.build/firmware/car-thing/BCM20703A2.hcd`. Dashie checks the 
 
 The guarded flash path prepares this private copy before asking for erase consent. Flashing remains disabled. Never share the private ZIP, patch or device backups.
 
-Dashie omits the boot-slot bitmap, U-Boot fallback logo and Weston splash. Expect a plain background until setup appears.
+Early boot stays blank. Weston displays the [Dashie logo](artwork/dashie.svg) while the touchscreen app starts.
 
 ## License and distribution
 

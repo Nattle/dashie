@@ -164,6 +164,8 @@ class IngressTests(unittest.TestCase):
             try:
                 with patch("main.GLib.idle_add", side_effect=lambda f, *a: f(*a)):
                     conn = HTTPConnection(*server.server_address, timeout=2)
+                    conn.request("GET", "/icon.png")
+                    self.assertEqual(conn.getresponse().read(), (APP / "icon.png").read_bytes())
                     conn.request("GET", "/state")
                     state = json.load(conn.getresponse())
                     conn.request("POST", "/action", '{"command":"pair"}')

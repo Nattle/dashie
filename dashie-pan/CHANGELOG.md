@@ -1,3 +1,7 @@
+# 0.1.1
+
+- Add the Dashie logo to the Home Assistant app store and pairing page.
+
 # 0.1.0
 
 - First experimental Bluetooth Classic network access point for Dashie.

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Dashie, a sleepy home display with an amber dial</title>
+  <path fill="#003c45" stroke="#fff3df" stroke-width="5" stroke-linejoin="round" paint-order="stroke"
+        d="M114 30 Q128 18 142 30 L241 118 C252 128 245 146 230 142 V197 A34 34 0 0 1 196 231 H60 A34 34 0 0 1 26 197 V142 C11 146 4 128 15 118 Z"/>
+  <path fill="#ff9f21" d="M125 61 Q128 53 131 61 C135 74 136 75 149 79 Q157 82 149 85 C136 89 135 90 131 103 Q128 111 125 103 C121 90 120 89 107 85 Q99 82 107 79 C120 75 121 74 125 61Z"/>
+  <rect x="38" y="128" width="128" height="84" rx="21" fill="#fff3df"/>
+  <path fill="none" stroke="#003c45" stroke-width="9" stroke-linecap="round"
+        d="M59 160 C64 172 82 172 87 160 M117 160 C122 172 140 172 145 160 M91 184 C96 192 108 192 113 184"/>
+  <circle cx="196" cy="170" r="23" fill="#ff9f21"/>
+</svg>

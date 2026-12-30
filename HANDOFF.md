@@ -21,6 +21,8 @@ Before recommending the app for daily use, verify the following on Home Assistan
 - Test rejection, expiry, numeric comparison, reconnection and forgetting a peer. Confirm the kernel peer and interface match the enrolled device. Check DHCP stays off the LAN, forwarding stays blocked and unrelated paired devices cannot access the dashboard.
 - Verify hostname resolution from Dashie, time sync, HTTP and HTTPS, Home Assistant login, the Chromium keyboard and live WebSocket updates. Repeat on USB power alone after restarting each end.
 
+Verify the centered Dashie logo appears on the black Weston background before setup on the next image build. Early U-Boot artwork remains disabled.
+
 ## What has been tested
 
 - A browser on an earlier firmware installation displayed a live Home Assistant dashboard. Touch input, an experimental keyboard and sign-in worked over a temporary USB network. This established that the device can run the UI. It did not exercise the Dashie image, Chromium keyboard or Bluetooth network.

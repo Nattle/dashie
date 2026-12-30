@@ -8,7 +8,7 @@
 body{margin:0;background:#0c191e;color:#effaf7;font:16px/1.5 system-ui,sans-serif}
 main{margin:6vh auto;max-width:640px;padding:20px}
 header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-h1{letter-spacing:-1.5px;font-size:36px;margin:0} h2{font-size:20px;margin:0}
+h1{display:flex;align-items:center;gap:10px;letter-spacing:-1.5px;font-size:36px;margin:0} h2{font-size:20px;margin:0}
 section{padding:24px;border-radius:20px;background:#16292f;margin:20px 0}
 small,p{color:#b3c9cf;overflow-wrap:anywhere}small{display:block;font-size:14px}
 button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12px;font:inherit;font-weight:650;padding:12px 18px;margin:8px 4px 0 0}
@@ -19,7 +19,7 @@ button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12
 #error{color:#ffd399}
 </style>
 <main>
-<header><h1>Dashie</h1><span id="badge">Checking…</span></header>
+<header><h1><img src="icon.png" alt="" width="48" height="48">Dashie</h1><span id="badge">Checking…</span></header>
 <p id="error" role="alert"></p>
 <div id="ready" hidden>
 <section>
