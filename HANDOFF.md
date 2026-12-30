@@ -7,9 +7,15 @@ Dashie is an experimental Yocto image for Spotify Car Thing. The goal is a stand
 - A browser on an earlier firmware installation displayed a live Home Assistant dashboard. Touch input, an experimental keyboard and sign-in worked over a temporary USB network. This established that the device can run the UI. It did not exercise the Dashie image, Chromium keyboard or Bluetooth network.
 - A separate PAN test reached the BlueZ network connection request but failed before a network interface appeared. The cause remains unresolved.
 - A Car Thing user-area backup yielded the expected 44,163-byte Bluetooth patch. A synthetic GPT/FAT image verified private insertion and file readback. The automatic recovery reader and Bluetooth startup still need hardware validation.
-- The Dashie test suite covers address entry, simulated pairing and network state, USB serial handoff through a virtual port, installer prompts, release selection and cache handling. The image dependency graph has been checked. The full build and a cold boot still need verification.
+- The Dashie test suite covers address entry, simulated pairing and network state, USB serial handoff through a virtual port, installer prompts, release selection and cache handling. The image dependency graph has been checked. An incremental macOS build succeeded. A clean build and a cold boot still need verification.
 
 The slimmed image graph has 387 recipes and 5,370 task nodes on the Linux validation host, down from 405 and 5,662. This metadata check used local shared state with the BitBake host sanity check excluded because the validation environment blocks user namespaces. The normal build retains its checks. Measure build duration and image size on the target build host before drawing performance conclusions.
+
+## macOS build result
+
+On 2026-12-30, the incremental Apple Silicon build completed all 5,334 tasks. BitBake skipped 5,191 and ran 143. Of 247 requested shared-state outputs, 141 matched locally, 41 matched mirrors and 65 missed. Another 1,917 were already current. The four warnings still need review with `./dashie logs --latest --full`.
+
+The generic `dashie-image-superbird-flashthing.zip` passed the installer checks for archive contents, CRCs, flash instructions and the firmware placeholder. Its SHA-256 was `4823b0fdb99844e278be582cff1116f3bc33d5b8e5ad0f303e6c7e0d26fda919`. The build log did not include the Git revision. Personalization of this ZIP, recovery and device boot remain unverified.
 
 ## Shared-state audit
 
