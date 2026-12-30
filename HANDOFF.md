@@ -7,7 +7,7 @@ Dashie is an experimental Yocto image for Spotify Car Thing. The goal is a stand
 - A browser on an earlier firmware installation displayed a live Home Assistant dashboard. Touch input, an experimental keyboard and sign-in worked over a temporary USB network. This established that the device can run the UI. It did not exercise the Dashie image, Chromium keyboard or Bluetooth network.
 - A separate PAN test reached the BlueZ network connection request but failed before a network interface appeared. The cause remains unresolved.
 - A Car Thing user-area backup yielded the expected 44,163-byte Bluetooth patch. A synthetic GPT/FAT image verified private insertion and file readback. The automatic recovery reader and Bluetooth startup still need hardware validation.
-- The Dashie test suite covers address entry, simulated pairing and network state, USB serial handoff through a virtual port, installer prompts, release selection and cache handling. The image dependency graph has been checked. An incremental macOS build succeeded. A clean build and a cold boot still need verification.
+- The Dashie test suite covers address entry, simulated pairing and network state, USB serial handoff through a virtual port, installer prompts, release selection and cache handling. The image dependency graph has been checked. An incremental macOS build succeeded. A clean build and a power-only boot after setup still need verification.
 
 The slimmed image graph has 387 recipes and 5,370 task nodes on the Linux validation host, down from 405 and 5,662. This metadata check used local shared state with the BitBake host sanity check excluded because the validation environment blocks user namespaces. The normal build retains its checks. Measure build duration and image size on the target build host before drawing performance conclusions.
 
@@ -17,11 +17,11 @@ On 2026-12-30, the incremental Apple Silicon build completed all 5,334 tasks. Bi
 
 All four warnings came from upstream metadata outside the Dashie dependency graph. Two flagged assignment spacing in the Meson 6.5 kernel recipes. The board selects `linux-superbird` 7.0.2. Two flagged conflicting `FILES` and `RRECOMMENDS` keys for `alsa-utils-alsactl` in the Meson layer and OpenEmbedded Core. Dashie omits `alsa-utils` and `superbird-audio`. Recheck the audio packaging if either returns.
 
-The generic `dashie-image-superbird-flashthing.zip` passed the installer checks for archive contents, CRCs, flash instructions and the firmware placeholder. Its SHA-256 was `4823b0fdb99844e278be582cff1116f3bc33d5b8e5ad0f303e6c7e0d26fda919`. The build log did not include the Git revision. The operator subsequently reported that `./dashie personalize` succeeded on the Mac. The command verified the Bluetooth patch, read it back at the expected offset in the private ZIP, checked archive CRCs and confirmed the generic ZIP digest stayed unchanged. Recovery and device boot remain unverified.
+The generic `dashie-image-superbird-flashthing.zip` passed the installer checks for archive contents, CRCs, flash instructions and the firmware placeholder. Its SHA-256 was `4823b0fdb99844e278be582cff1116f3bc33d5b8e5ad0f303e6c7e0d26fda919`. The build log did not include the Git revision. The operator subsequently reported that `./dashie personalize` succeeded on the Mac. The command verified the Bluetooth patch, read it back at the expected offset in the private ZIP, checked archive CRCs and confirmed the generic ZIP digest stayed unchanged. Full restoration remains unverified.
 
 The Mac USB recovery test used FlashThing CLI 0.6.0 to load the RAM monitor. The vendor monitor returned only a success status for `mmc info` and rejected `help mmc`. The operator selected hardware partitions 0, 1 and 2 in turn and read the first 4 KiB twice through PyUSB. Each pair matched, the three samples differed, and the user-area sample matched the prior backup. Reselecting the user area succeeded. The monitor rejected the tested EXT_CSD reads and `mmc partconf 1`.
 
-The private installer contained a 2,097,152-byte boot payload and a sector-aligned 1,430,275,072-byte WIC image with env, both boot/root pairs and bandaid. The WIC fits the 3,959,422,976-byte user area. The last 4 KiB of the intended 2 MiB boot range was readable on both boot0 and boot1. The monitor then confirmed user-area selection. These checks establish sample reads only. Boot settings, restoration and cold boot remain unverified.
+The private installer contained a 2,097,152-byte boot payload and a sector-aligned 1,430,275,072-byte WIC image with env, both boot/root pairs and bandaid. The WIC fits the 3,959,422,976-byte user area. The last 4 KiB of the intended 2 MiB boot range was readable on both boot0 and boot1. The monitor then confirmed user-area selection. These checks establish sample reads only. Boot settings and restoration remain unverified.
 
 ### Interrupted first flash
 
@@ -29,7 +29,11 @@ FlashThing 0.6.0 reported both 2 MiB boot writes and reached the sparse user-are
 
 A delayed USB reply contained `success`. After re-entering mask ROM and loading the monitor again, both 2 MiB boot payloads matched the private installer byte for byte. Four 4 KiB user-area reads at 0, 4, 128 and 1,024 MiB returned zeros. The primary GPT signature was absent. These samples cannot establish the state of the entire erased range.
 
-The operator prepared a non-sparse WIC-only ZIP with `./dashie user-area`. FlashThing reported all 1,430,275,072 bytes written in 204.2 seconds and returned `done!`. This retry omitted the boot partitions and bulk erase. The operator read back the full 1,430,275,072-byte WIC range in 104.2 seconds. Its SHA-256 matched the personalized WIC. This verifies the written range and the earlier checks covered both boot payloads. Cold boot, setup and restoration remain unverified. Keep public flashing disabled.
+The operator prepared a non-sparse WIC-only ZIP with `./dashie user-area`. FlashThing reported all 1,430,275,072 bytes written in 204.2 seconds and returned `done!`. This retry omitted the boot partitions and bulk erase. The operator read back the full 1,430,275,072-byte WIC range in 104.2 seconds. Its SHA-256 matched the personalized WIC. This verifies the written range and the earlier checks covered both boot payloads. Keep public flashing disabled pending recovery and hardware validation.
+
+### First boot
+
+After a power cycle with USB data connected, the device displayed the Home Assistant address field and on-screen setup keyboard. macOS enumerated Dashie Setup and a USB modem serial port. The next checks are the URL handoff, touch input, Bluetooth PAN pairing and dashboard access. A power-only boot after setup and full restoration remain unverified.
 
 ## Shared-state audit
 
