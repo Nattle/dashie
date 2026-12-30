@@ -3,6 +3,7 @@ header:
   includes:
     - repo: yocto-superbird
       file: kas/superbird.yml
+    - kas/dashie-sstate.yml
 distro: dashie
 target:
   - dashie-image
@@ -13,8 +14,6 @@ repos:
       meta-superbird:
       meta-dashie:
 local_conf_header:
-  cache-bridgething: |
-    SSTATE_MIRRORS = ""
   hashequiv: |
     BB_HASHSERVE = "auto"
   dashie: |

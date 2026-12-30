@@ -1,0 +1,7 @@
+header:
+  version: 18
+
+local_conf_header:
+  cache-bridgething: |
+    SSTATE_MIRRORS = "file://.* https://sstate.yoctoproject.org/all/PATH;downloadfilename=PATH"
+    BB_HASHSERVE_UPSTREAM = "wss://hashserv.yoctoproject.org/ws"

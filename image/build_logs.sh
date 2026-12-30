@@ -44,6 +44,7 @@ else
             if (/:do_compile\)/) compiled++
             last=$0
         }
+        /^WARNING:.*(hash equivalence|BB_HASHSERVE_UPSTREAM|sstate mirror)/ { print; found=1 }
         /^ERROR:|^Summary:|Tasks Summary:|Sstate summary:|No space left on device|^\| (tar|xz):/ {
             print; found=1
             if (/Tasks Summary:/) done=1

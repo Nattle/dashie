@@ -171,6 +171,9 @@ def sync_input(src, dst):
 
 
 def prepare():
+    profile = os.environ.get("DASHIE_SSTATE", "yocto")
+    if profile not in ("yocto", "bridgething", "local"):
+        raise Stop("DASHIE_SSTATE must be yocto, bridgething or local.")
     if not shutil.which("git"):
         raise Stop("Git is required. Run ./dashie deps.")
     if not (BSP / ".git").is_dir():
@@ -186,7 +189,9 @@ def prepare():
         raise Stop("Unexpected BSP checkout. Move .build/superbird aside and retry.")
     for name in ("meta-dashie", "kas/dashie.yml", "kas/dashie-lowmem.yml"):
         sync_input(ROOT / "image" / name, BSP / name)
+    sync_input(ROOT / "image/kas/sstate" / (profile + ".yml"), BSP / "kas/dashie-sstate.yml")
     print("Prepared Dashie on", PIN)
+    print("Shared state profile:", profile, flush=True)
 
 
 def build_dir():

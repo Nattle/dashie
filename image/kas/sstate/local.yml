@@ -1,0 +1,7 @@
+header:
+  version: 18
+
+local_conf_header:
+  cache-bridgething: |
+    SSTATE_MIRRORS = ""
+    BB_HASHSERVE_UPSTREAM = ""

@@ -264,7 +264,9 @@ class Installer(unittest.TestCase):
         logs = build / "tmp/log/cooker/superbird"
         logs.mkdir(parents=True)
         (logs / "20261230000200.log").write_text("ERROR: failed unpack\nNOTE: Tasks Summary: 4 failed.\n")
-        retry = "NOTE: Running task 1700 of 5659 (a.bb:do_compile)\n"
+        retry = ("WARNING: Unable to connect to hash equivalence server\n"
+                 "Sstate summary: Wanted 10 Local 1 Mirrors 7 Missed 2 Current 50 (80% match, 96% complete)\n"
+                 "NOTE: Running task 1700 of 5659 (a.bb:do_compile)\n")
         (logs / "20261230000300.log").write_text(retry)
 
         def report(*args):
@@ -284,6 +286,8 @@ class Installer(unittest.TestCase):
         self.assertIn("failed unpack", failure)
         self.assertIn("4 failed", failure)
         self.assertNotIn("old", failure)
+        self.assertIn("hash equivalence server", report("--latest"))
+        self.assertIn("Mirrors 7", report("--latest"))
         self.assertIn("Task starts logged: 1 (do_compile: 1)", report("--latest"))
         self.assertEqual(report("--latest", "--full"), retry)
 
@@ -351,6 +355,33 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(cli.Stop, "Cancelled"):
             cli.guided(cli.setup_pc.DEFAULT_URL)
         deps.assert_not_called()
+
+    def test_prepare_selects_shared_state_without_touching_build(self):
+        (self.root / ".git").mkdir()
+        (self.root / "kas").mkdir()
+        cache = self.root / "build/sstate-cache"
+        cache.mkdir(parents=True)
+        entry = cache / "existing"
+        entry.touch()
+        selected = self.root / "kas/dashie-sstate.yml"
+        with mock.patch.dict(cli.os.environ), mock.patch.object(cli.shutil, "which", return_value="git"), \
+                mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout=cli.PIN)):
+            for mode in ("bridgething", "local", None):
+                if mode:
+                    cli.os.environ["DASHIE_SSTATE"] = mode
+                else:
+                    cli.os.environ.pop("DASHIE_SSTATE", None)
+                cli.prepare()
+                config = selected.read_text()
+                self.assertIn("kas/dashie-sstate.yml", (self.root / "kas/dashie.yml").read_text())
+                self.assertEqual("https://sstate.bridgething.com/" in config, mode == "bridgething")
+                self.assertEqual("https://sstate.yoctoproject.org/all/PATH" in config, mode != "local")
+                self.assertEqual("wss://hashserv.yoctoproject.org/ws" in config, mode != "local")
+                self.assertNotIn("http://", config)
+                self.assertTrue(entry.exists())
+            cli.os.environ["DASHIE_SSTATE"] = "../other"
+            with self.assertRaisesRegex(cli.Stop, "DASHIE_SSTATE"):
+                cli.prepare()
 
     def test_linux_lowmem_is_opt_in(self):
         self.patch("MAC", False)

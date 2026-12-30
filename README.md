@@ -104,6 +104,20 @@ Preparation fetches the pinned board support and copies [image/](image/) into th
 
 macOS defaults to a [low-memory profile](image/kas/dashie-lowmem.yml) for Docker Desktop. BitBake schedules up to two tasks with one `do_compile` at a time and requests two parallel compiler jobs. This reduces peak memory when building LLVM, Node.js and Chromium. On Linux, use `YOCTO_LOWMEM=1 ./dashie build` to opt in. An empty `YOCTO_LOWMEM` disables the profile. These settings do not impose a hard memory limit.
 
+### Reuse precompiled tasks
+
+`./dashie build` keeps existing build progress and checks the [Yocto Project shared-state cache](https://docs.yoctoproject.org/6.0.4/brief-yoctoprojectqs/index.html) over HTTPS for compatible task outputs. BitBake uses Yocto’s hash equivalence service to identify reusable results. It downloads the artifacts required by the build and builds missing tasks from source. Native tools such as LLVM and Node.js need artifacts compatible with the build container’s architecture. Cache coverage varies.
+
+Use `./dashie logs --latest` to check the current run. In the `Sstate summary`, `Current` counts results already in the build tree. `Local` and `Mirrors` count matches for requested tasks, and `Missed` counts requests without a match. Mirror checks can take a few minutes before compilation starts.
+
+| Command | Shared-state sources |
+| --- | --- |
+| `./dashie build` | Local cache and the official Yocto mirror |
+| `DASHIE_SSTATE=bridgething ./dashie build` | Also check the upstream Superbird project's BridgeThing mirror |
+| `DASHIE_SSTATE=local ./dashie build` | Skip remote shared state and hash queries, useful if the service is blocked. Source downloads may still need network access. |
+
+Only opt into BridgeThing if you trust its operators to supply executable build tools and image components. All profiles share the same local build tree. Switching back to the default keeps previously downloaded artifacts.
+
 ### Retry a failed build
 
 Run `./dashie logs` to see the most recent BitBake console log containing errors, even during a retry. If none contains errors, it shows the newest run. The selected filename includes the timestamp. On macOS, Docker must be running. Dashie mounts the build volume read-only using Alpine.
