@@ -23,6 +23,12 @@ The Mac USB recovery test used FlashThing CLI 0.6.0 to load the RAM monitor. The
 
 The private installer contained a 2,097,152-byte boot payload and a sector-aligned 1,430,275,072-byte WIC image with env, both boot/root pairs and bandaid. The WIC fits the 3,959,422,976-byte user area. The last 4 KiB of the intended 2 MiB boot range was readable on both boot0 and boot1. The monitor then confirmed user-area selection. These checks establish sample reads only. Boot settings, write access, post-flash readback, restoration and cold boot remain unverified.
 
+### Interrupted first flash
+
+FlashThing 0.6.0 reported both 2 MiB boot writes and reached the sparse user-area erase at LBA 0 (2,793,472 sectors). About 10.1 seconds later it returned a USB timeout. This is consistent with the 10-second command timeout in `src/usb.rs`. The erase result is unknown. The sparse path in `src/aml.rs` waits for erase success before streaming any WIC data. Treat the device as partially flashed.
+
+Before retrying, check monitor responsiveness, account for any delayed USB reply, compare both boot partitions against the private ZIP and inspect the user area. Avoid repeating the full flash. If both boot payloads match, evaluate a user-area-only non-sparse write followed by readback. This recovery path is untested. Keep public flashing disabled.
+
 ## Shared-state audit
 
 On 2026-12-30, a cold ARM64 low-memory model of the pinned board build contained 384 recipes and 2,164 cacheable task outputs. We generated dependency graphs without compiling, compared task signatures with the upstream board profile and checked the exact archive paths on both mirrors. We modeled the ARM64 container on a Linux host with a fresh hash database. These are availability checks. Local hash history, host configuration and mirror contents can change the outcome.
