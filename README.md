@@ -2,7 +2,7 @@
 
 Dashie aims to turn a Spotify Car Thing into a touchscreen for your local Home Assistant dashboard. The intended setup is a single generic image, a Bluetooth pairing prompt and the usual Home Assistant sign-in. After first-boot setup, USB supplies power only.
 
-**Experimental.** There is no validated flashable release yet. [Firmware redistribution](#license-and-distribution) is unresolved. The installer stops before writing to a device. See the [hardware validation checklist](HANDOFF.md) for the current test coverage and remaining work.
+**Experimental.** There is no validated flashable release yet. Generic builds omit the Car Thing Bluetooth patch. [Personalize a private copy](#recover-the-car-thing-bluetooth-firmware) before hardware testing. The installer stops before writing to a device. See the [hardware validation checklist](HANDOFF.md) for the current test coverage and remaining work.
 
 ## Guided setup
 
@@ -14,12 +14,14 @@ cd dashie
 ./dashie
 ```
 
-**Keep the Car Thing disconnected for now.** While hardware testing is pending, the guided run ends after the build and ZIP checks. The separate flash command is also disabled. No command-line flag or environment variable lifts this hold.
+**Keep the Car Thing disconnected for now.** While hardware testing is pending, the guided run ends after image verification and local personalization when a patch is cached. The separate flash command is also disabled. No command-line flag or environment variable lifts this hold.
 
 1. Dashie checks the checkout's GitHub `origin` for the latest stable release. For private repositories, use GitHub CLI with access to the repo. Public releases also work without an account. If no stable release is available, Dashie asks before starting a local build.
 2. The PC checks the Home Assistant address. Use `./dashie run https://ha.example.org/lovelace/kitchen` to supply a custom URL. On failure, enter another URL or press Enter to get the image only.
 3. With a release, Dashie fetches the checksum and installer, checks the SHA-256 digest, ZIP contents, write instructions and CRCs, and caches the verified ZIP in `.build/releases/<owner>/<repo>/<tag>/`. It skips the build dependencies entirely. A failed integrity check stops installation. The checksum detects corruption. Only use a repository you trust.
 4. For a source build, Dashie offers to install missing tools and then compiles the pinned sources. Leave plenty of time and disk space for Chromium. See [Build from a checkout](#build-from-a-checkout).
+
+5. If you supplied a reachable dashboard and already imported the Bluetooth firmware, Dashie creates a private installer on this computer. Otherwise it prints the command to prepare one later.
 
 After hardware validation, the intended next step is a separate flash prompt. It requires one recovery device and the exact word `FLASH`, then rechecks the device port and ZIP digest before running FlashThing. Approving dependencies never authorizes a device write. A successful guided flash will prompt for the setup serial port.
 
@@ -35,6 +37,8 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie deps` | Check dependencies and offer installation |
 | `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
 | `./dashie check [URL]` | Check and save the dashboard address |
+| `./dashie firmware --usb` | Experimental recovery-mode user-area backup and Bluetooth patch extraction |
+| `./dashie personalize [ZIP]` | Make a private installer from a generic ZIP or the latest local build |
 | `./dashie firmware FILE` | Recover and verify the Bluetooth patch from a private backup |
 | `./dashie firmware --ssh USER@HOST` | Read the patch from an existing SSH session target |
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
@@ -121,18 +125,27 @@ The build target is `dashie-image`. The expected full installer is `.build/super
 
 ### Recover the Car Thing Bluetooth firmware
 
-Before replacing the existing OS, keep an independent backup. If you already have a raw eMMC image, partition dump or extracted Bluetooth patch, run the following on your computer.
+Spotify Car Thing is the default and only supported board. Builds and downloads are generic. They contain an empty Bluetooth patch slot, regardless of what you have cached on your computer. The pinned board checkout includes a vendor copy, but Dashie excludes its package and never uses that copy as a fallback.
+
+**From a backup** — Keep an independent backup of your device. Import a raw eMMC image, partition dump or extracted patch. A previously verified import under `.build/superbird/dashie-local/brcm/` still works.
 
 ```sh
 ./dashie firmware /path/to/your-backup.img
 ./dashie build
+./dashie personalize
 ```
 
-Alternatively, use `./dashie firmware --ssh USER@HOST` on a computer that can already log in to the running Car Thing. Verify the SSH host key first. This checks common firmware directories for matching HCD files. It cannot talk to a GX-CHIP recovery device or enable SSH on stock firmware.
+For a downloaded release, use `./dashie personalize /path/to/generic.zip` instead of rebuilding. Old images without the slot must be rebuilt. No device connection is needed for these commands.
 
-Dashie accepts only the 44,163-byte BCM20703A2 patch matching the pinned board support SHA-256. The backup scanner reads in chunks and requires a contiguous, uncompressed copy. A failed search can mean fragmentation, a different firmware version or a missing patch. Keep the original backup intact. A matching digest verifies file contents only. It cannot establish which device supplied them.
+**From a running device** — Use `./dashie firmware --ssh USER@HOST` on a computer that can already log in to the Car Thing. Verify the SSH host key first. This searches common firmware directories. It cannot enable SSH on stock firmware.
 
-The command saves only the verified patch to `.build/superbird/dashie-local/brcm/BCM20703A2.hcd`. The next build prefers it. Without an import, local test builds still use the pinned BSP copy. Both paths embed the firmware in the resulting image. Neither command writes to the device.
+**From USB recovery** — Experimental and untested on hardware. Only use this on a Car Thing with the known 3,959,422,976-byte user area. Connect just that device while holding buttons 1 and 4. Run `./dashie firmware --usb`. The command checks for FlashThing CLI with `--bulkcmd`, libusb and a pinned PyUSB wheel. It asks before loading a temporary monitor into RAM, selects the eMMC user area and compares two reads of each block. Allow at least 4 GB of free space. Keep USB connected until the command finishes. Backups and checksums stay in `.build/backups/car-thing/`. Incomplete reads retain the `.partial` suffix. Disconnect and reconnect after recovery.
+
+**This is not a complete restore backup.** The reader uses a fixed user-area size and does not read boot0, boot1 or boot configuration. A matching patch verifies the contents only. The raw scanner requires a contiguous, uncompressed copy. If recovery fails, keep the backup and use the extracted file or SSH path.
+
+New imports go to `.build/firmware/car-thing/BCM20703A2.hcd`. Dashie checks the 44,163-byte patch against the pinned SHA-256. Personalization fills the reserved `dashie.hcd` file on the existing FAT environment partition in a separate ZIP under `.build/private/car-thing/`. The generic installer and release receipt stay unchanged. On every boot, the Bluetooth service validates the file before placing it in RAM for the kernel. Replacing the environment partition can erase the patch.
+
+The guarded flash path prepares this private copy before asking for erase consent. Flashing remains disabled. Never share the private ZIP, patch or device backups.
 
 Dashie omits the boot-slot bitmap, U-Boot fallback logo and Weston splash. Expect a plain background until setup appears.
 
@@ -140,9 +153,9 @@ Dashie omits the boot-slot bitmap, U-Boot fallback logo and Weston splash. Expec
 
 Dashie’s original source code, build scripts and documentation are licensed under the [Apache License 2.0](LICENSE). The [U-Boot patch](image/meta-dashie/recipes-bsp/superbird-uboot/files/0001-disable-boot-artwork.patch) follows upstream GPL-2.0-or-later. Dependencies and image components keep their own licenses. Dashie is an independent project unaffiliated with Spotify or Home Assistant.
 
-**Keep generated images local.** The pinned board support includes [Bluetooth firmware explicitly marked non-redistributable](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-firmware/superbird-firmware.bb). Recovering the same bytes from a device does not clear the image for redistribution. The local release command blocks uploads, including drafts. The release workflow stops before compilation, cache creation or artifact upload.
+The board layer labels the [Bluetooth firmware non-redistributable](https://github.com/JoeyEamigh/yocto-superbird/blob/6c72b0afe0c461f5e14b6256d949737f32d74055/meta-superbird/recipes-bsp/superbird-firmware/superbird-firmware.bb). Only the **generic** ZIP with an empty firmware slot is eligible for release verification. Private copies fail that check. Uploads remain on hold pending inspection of a completed generic image and third-party notices.
 
-Before enabling distribution, replace restricted assets or document permission to redistribute them. Review the bootloader, kernel, browser and all included packages. Prepare the required notices, licenses and corresponding source for the exact build using the [Yocto license guidance](https://docs.yoctoproject.org/dev-manual/licenses.html). Review the release guard in `image/releases.py` separately from hardware validation.
+Before enabling distribution, inspect the actual filesystem and package manifest for restricted assets, review the bootloader, kernel, browser and included packages, and prepare the required notices, licenses and corresponding source for the exact build using the [Yocto license guidance](https://docs.yoctoproject.org/dev-manual/licenses.html). Review the release guard in `image/releases.py` separately from hardware validation.
 
 ## Creating releases after clearance
 

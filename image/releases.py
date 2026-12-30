@@ -17,7 +17,7 @@ CHECKSUM = ARCHIVE + ".sha256"
 LIMIT = 2 ** 31
 
 
-# The pinned superbird-firmware recipe explicitly prohibits redistribution.
+# Only generic installers are candidates for distribution.
 # Review the entire payload and source/notice obligations before changing this.
 DISTRIBUTION_CLEARED = False
 
@@ -32,8 +32,8 @@ class AccessError(ReleaseError):
 
 def require_distribution():
     if not DISTRIBUTION_CLEARED:
-        raise ReleaseError("Installer uploads are disabled. The pinned BSP includes "
-                           "non-redistributable Bluetooth firmware. See README.md.")
+        raise ReleaseError("Installer uploads are disabled pending review of the generic "
+                           "image, firmware exclusions and notices. See README.md.")
 
 
 def git(*args):

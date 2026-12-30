@@ -1,0 +1,16 @@
+#!/usr/bin/python3 -I
+"""Load only the approved Car Thing patch, before starting btattach."""
+import hashlib
+from pathlib import Path
+
+EXPECTED = "7867d65f61d212be52d2dd0ccd5e152c48417d3bb2f0f11a93fbcf423b7fa206"
+SIZE = 44163
+
+with open("/mnt/uboot-env/dashie.hcd", "rb") as stream:
+    data = stream.read(SIZE + 1)
+if len(data) != SIZE or hashlib.sha256(data).hexdigest() != EXPECTED:
+    raise SystemExit("Invalid Bluetooth firmware. Use a personalized Dashie installer.")
+target = Path("/run/dashie-bt/patch.hcd")
+staged = target.with_suffix(".tmp")
+staged.write_bytes(data)
+staged.replace(target)

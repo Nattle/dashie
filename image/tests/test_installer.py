@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,8 @@ class Installer(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name) / "superbird"
+        self.root.mkdir()
         self.patch("BSP", self.root)
         self.patch("MAC", True)
         self.find = self.patch("find_release", return_value=(None, None))
@@ -48,8 +50,67 @@ class Installer(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("meta.json", json.dumps(dict(name="dashie-image", metadataVersion=2, steps=steps)))
             z.writestr("superbird-boot.bin", b"test boot")
-            z.writestr("superbird.wic", b"test payload")
+            wic = bytearray(131072)
+            wic[512:520] = b"EFI PART"
+            struct.pack_into("<Q", wic, 584, 2)
+            struct.pack_into("<QQ", wic, 1056, 8, 255)
+            wic[1080:1086] = "env".encode("utf-16le")
+            struct.pack_into("<HBHBHHBH", wic, 4096+11, 512, 1, 1, 1, 16, 248, 248, 1)
+            wic[5120:5131] = b"DASHIE  HCD"
+            struct.pack_into("<HI", wic, 5120+26, 7, cli.firmware.SIZE)
+            marker = cli.firmware.DEFAULT.marker
+            wic[8192:8192+len(marker)] = marker
+            z.writestr("superbird.wic", bytes(wic) + b"test payload")
         return path
+
+    def test_personalize_legacy_import_and_reject_private_release(self):
+        fw = cli.firmware
+        data = b"p" * fw.SIZE
+        source = self.fixture()
+        original = source.read_bytes()
+        with self.assertRaises(ValueError):
+            cli.personalize(cli.verify())
+        old = self.root / "dashie-local/brcm" / fw.NAME
+        old.parent.mkdir(parents=True)
+        old.write_bytes(data)
+        with mock.patch.object(fw, "SHA256", hashlib.sha256(data).hexdigest()):
+            private, digest = cli.personalize(cli.verify())
+            self.assertEqual(digest, cli.digest(private))
+            self.assertEqual(source.read_bytes(), original)
+            with zipfile.ZipFile(private) as z:
+                payload = z.read("superbird.wic")
+                self.assertEqual(payload[8192:8192+fw.SIZE], data)
+                self.assertEqual(z.read("superbird-boot.bin"), b"test boot")
+            with self.assertRaisesRegex(ValueError, "slot"):
+                cli.verify(private)
+            new = fw.local_path(self.root)
+            new.parent.mkdir(parents=True)
+            new.write_bytes(bytes(fw.SIZE))
+            with self.assertRaises(ValueError):
+                fw.load(self.root)
+
+    def test_recovery_double_read_and_partial_failure(self):
+        reader = mock.Mock()
+        reader.read.return_value = bytes(512)
+        image = cli.recovery.backup(reader, self.root, 512)
+        self.assertEqual(image.read_bytes(), bytes(512))
+        self.assertEqual(reader.read.call_count, 2)
+        reader.read.side_effect = [bytes(512), b"x"*512]
+        with self.assertRaisesRegex(OSError, "mismatch"):
+            cli.recovery.backup(reader, self.root, 512)
+        self.assertEqual(list(self.root.glob("*.img")), [image])
+
+    def test_usb_reader_commands_are_read_only(self):
+        dev = mock.Mock()
+        dev.ctrl_transfer.side_effect = lambda a,b,c,d,e: (
+            bytes.fromhex("00 07 00 10 00 00 00 00") if b == 0x20 else
+            len(e) if b == 0x34 else bytes(e))
+        dev.read.side_effect = [b"success"]*4 + [bytes(65536), bytes(512)]
+        reader = cli.recovery.Reader(dev)
+        self.assertEqual(reader.read(512, 66048), bytes(66048))
+        cmds = [c.args[4].rstrip(b"\0") for c in dev.ctrl_transfer.call_args_list if c.args[1] == 0x34]
+        self.assertEqual(cmds, [b"mmc dev 1", b"amlmmc key", b"mmc read 0x1080000 0x1 0x81",
+                                b"upload mem 0x1080000 normal 0x10200"])
 
     def test_firmware_backup_boundary_and_invalid_replacement(self):
         fw = cli.firmware
@@ -160,8 +221,24 @@ class Installer(unittest.TestCase):
         self.ask.assert_called_once()
         self.assertTrue(cli.releases.RECEIPT.exists())
 
+    def test_guided_reuses_previous_patch_before_hold(self):
+        path = self.fixture()
+        patch = self.root / "dashie-local/brcm" / cli.firmware.NAME
+        patch.parent.mkdir(parents=True)
+        patch.write_bytes(b"x" * cli.firmware.SIZE)
+        self.patch("dependencies")
+        self.patch("build", return_value=cli.verify())
+        flash = self.patch("flash")
+        with mock.patch.object(cli.setup_pc, "check"), mock.patch.object(
+                cli.firmware, "SHA256", cli.digest(patch)):
+            cli.guided(cli.setup_pc.DEFAULT_URL, source=True)
+        self.assertTrue((self.root.parent / "private/car-thing/dashie-local.zip").is_file())
+        self.assertEqual(cli.verify()[0], path)
+        flash.assert_not_called()
+
     def test_release_skips_build_tools(self):
         client = mock.Mock()
+        client.download.return_value = self.fixture(), "mock"
         self.find.return_value = client, {"tag_name": "v1.0.0"}
         deps = self.patch("dependencies")
         build = self.patch("build")
@@ -257,6 +334,10 @@ class Installer(unittest.TestCase):
         self.patch("dependencies")
         usb = self.patch("usb_targets", return_value=[("usb1", "GX-CHIP")])
         path = self.fixture()
+        self.patch("personalize", side_effect=lambda verified: verified)
+        cached = cli.firmware.local_path(self.root)
+        cached.parent.mkdir(parents=True)
+        cached.touch()
         self.ask.side_effect = ["", "yes"]
         with self.assertRaisesRegex(cli.Stop, "cancelled"):
             cli.flash()
@@ -276,8 +357,9 @@ class Installer(unittest.TestCase):
         self.run_cmd.assert_not_called()
         self.fixture()
         self.ask.side_effect = ["", "FLASH"]
-        cli.flash()
-        self.run_cmd.assert_called_once_with("flashthing-cli", path)
+        with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout="done!")) as cmd:
+            cli.flash()
+            self.assertEqual(cmd.call_args.args[0], ["flashthing-cli", path])
 
     def test_reject_ambiguous_or_wrong_mode(self):
         usb = self.patch("usb_targets")

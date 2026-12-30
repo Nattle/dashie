@@ -14,6 +14,7 @@ import time
 import zipfile
 
 import firmware
+import recovery
 import releases
 from releases import digest
 import setup_pc
@@ -180,14 +181,6 @@ def prepare():
         raise Stop("Unexpected BSP checkout. Move .build/superbird aside and retry.")
     for name in ("meta-dashie", "kas/dashie.yml", "kas/dashie-lowmem.yml"):
         sync_input(ROOT / "image" / name, BSP / name)
-    patch = firmware.local_path(BSP)
-    if patch.is_symlink() or patch.exists():
-        if (patch.is_symlink() or not patch.is_file() or patch.stat().st_size != firmware.SIZE
-                or not firmware.verified(patch.read_bytes())):
-            raise Stop("Invalid local Bluetooth firmware. Run ./dashie firmware again.")
-        print("Using verified local Bluetooth firmware.")
-    else:
-        print("Using the pinned BSP Bluetooth firmware for local testing.")
     print("Prepared Dashie on", PIN)
 
 
@@ -254,6 +247,8 @@ def verify(path=None, expected=None):
                 or type(meta.get("metadataVersion")) is not int or meta["metadataVersion"] != 2
                 or json.dumps(meta.get("steps"), sort_keys=True) != json.dumps(steps, sort_keys=True)):
             raise Stop("Unexpected image identity or flash instructions.")
+        with z.open("superbird.wic") as image:
+            firmware.slot(image)
         if z.testzip():
             raise Stop("Installer CRC check failed.")
     print("SHA-256", checksum)
@@ -294,26 +289,56 @@ def usb_targets():
         while stack:
             node = stack.pop()
             stack.extend(node.get("IORegistryEntryChildren", []))
-            if (node.get("idVendor"), node.get("idProduct")) == (0x1b8e, 0xc003):
+            if (node.get("idVendor"), node.get("idProduct")) == firmware.DEFAULT.usb_id:
                 yield f"USB port {node['locationID']:08x}", node.get("USB Product Name")
     else:
         for vendor in Path("/sys/bus/usb/devices").glob("*/idVendor"):
             device = vendor.parent
-            if vendor.read_text().strip() == "1b8e" and (device / "idProduct").read_text().strip() == "c003":
-                yield device.name, (device / "product").read_text().strip()
+            if (int(vendor.read_text(), 16), int((device / "idProduct").read_text(), 16)) == firmware.DEFAULT.usb_id:
+                product = device / "product"
+                yield device.name, product.read_text().strip() if product.exists() else None
 
 
-def target():
+def backup_usb():
+    dependencies(flash=True)
+    BSP.parent.mkdir(parents=True, exist_ok=True)
+    print("Connect only the Car Thing, holding buttons 1 and 4. This experimental reader")
+    print("supports the 3,959,422,976-byte user area only. It is not a complete recovery backup.")
+    recovery.recover(BSP, approve, target)
+
+
+def target(recovery=False):
     devices = list(usb_targets())
-    if len(devices) != 1 or devices[0][1] != "GX-CHIP":
+    if len(devices) != 1 or (not recovery and devices[0][1] != "GX-CHIP"):
         raise Stop("Expected exactly one GX-CHIP recovery device (1b8e:c003).")
     return devices[0][0]
+
+
+def personalize(verified):
+    source, checksum = verified
+    patch = firmware.load(BSP)
+    if digest(source) != checksum:
+        raise Stop("Generic installer changed. Verify it again.")
+    dest = BSP.parent / "private" / firmware.DEFAULT.name / "dashie-local.zip"
+    firmware.personalize(source, dest, patch)
+    if digest(source) != checksum:
+        raise Stop("Generic installer changed while preparing the local copy.")
+    print("Private installer (do not upload):", dest)
+    return dest, digest(dest)
 
 
 def flash(verified=None):
     if not FLASH_VALIDATED:
         raise Stop(HOLD)
-    path, checksum = verified or verify()
+    generic = verified or verify()
+    if not firmware.cached_path(BSP).exists():
+        source = ask("Path to your eMMC backup or .hcd (Enter to back up over USB): ")
+        if source:
+            firmware.recover(BSP, source, None)
+        else:
+            backup_usb()
+            print("Disconnect and reconnect the Car Thing in recovery mode before flashing.")
+    path, checksum = personalize(generic)
     dependencies(flash=True)
     print("Disconnect other recovery devices. Hold buttons 1 and 4 while connecting the Car Thing.")
     ask("Press Enter when connected. ")
@@ -325,7 +350,12 @@ def flash(verified=None):
         raise Stop("Flash cancelled.")
     if digest(path) != checksum or target() != port:
         raise Stop("Installer or device changed. Flash cancelled.")
-    run("flashthing-cli", path)
+    # FlashThing 0.6 can log a failed flash and still return exit status 0.
+    result = subprocess.run(["flashthing-cli", path], env=dict(os.environ, RUST_LOG="info"),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout)
+    if result.returncode or "ERROR" in result.stdout or "done!" not in result.stdout:
+        raise Stop("FlashThing did not confirm success. Stop and inspect the device.")
 
 
 def find_release(tag=None, guided=False):
@@ -348,7 +378,7 @@ def find_release(tag=None, guided=False):
 def guided(url, source=False, tag=None):
     print("Dashie • Home Assistant check, image verification and USB installation")
     if not FLASH_VALIDATED:
-        print("Hardware testing is pending. This run will stop after verifying the image.")
+        print("Hardware testing is pending. This run will stop before flashing.")
     release = None
     if not source:
         try:
@@ -378,6 +408,11 @@ def guided(url, source=False, tag=None):
                 break
     result = client.download(release, verify) if release else build()
     if not FLASH_VALIDATED:
+        if url and firmware.cached_path(BSP).exists():
+            personalize(result)
+        else:
+            print("To prepare a private ZIP, import your patch with ./dashie firmware FILE "
+                  "and run ./dashie personalize " + shlex.quote(str(result[0])))
         print(HOLD)
         return
     if url:
@@ -411,6 +446,9 @@ def main():
     source = fw.add_mutually_exclusive_group(required=True)
     source.add_argument("source", nargs="?", metavar="FILE", help="raw eMMC backup, partition dump or .hcd")
     source.add_argument("--ssh", metavar="USER@HOST", help="read from an already running Car Thing")
+    source.add_argument("--usb", action="store_true", help="back up the Car Thing user area in recovery mode")
+    commands.add_parser("personalize", help="prepare a private installer without flashing").add_argument(
+        "archive", nargs="?", type=Path, help="generic release ZIP (default: local build)")
     commands.add_parser("prepare", help="prepare the pinned board sources")
     commands.add_parser("build", help="check tools, compile and verify the image")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
@@ -442,7 +480,12 @@ def main():
     elif args.command in ("doctor", "deps"):
         dependencies(args.flash, inspect=args.command == "doctor")
     elif args.command == "firmware":
-        firmware.recover(BSP, args.source, args.ssh)
+        if args.usb:
+            backup_usb()
+        else:
+            firmware.recover(BSP, args.source, args.ssh)
+    elif args.command == "personalize":
+        personalize(verify(args.archive))
     elif args.command == "logs":
         logs(args.latest, args.full, args.previous, args.tasks)
     elif args.command == "build":
@@ -457,6 +500,6 @@ if __name__ == "__main__":
         main()
     except (KeyboardInterrupt, EOFError):
         sys.exit("Cancelled.")
-    except (Stop, releases.ReleaseError, OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile,
+    except (Stop, releases.ReleaseError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile,
             http.client.HTTPException, termios.error) as exc:
         sys.exit(f"Dashie stopped. {exc}")
