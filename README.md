@@ -36,6 +36,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie doctor --flash` or `./dashie deps --flash` | Check or provision the flash utility separately, without accessing the device |
 | `./dashie check [URL]` | Check and save the dashboard address |
 | `./dashie prepare` | Fetch the board support and copy the Dashie layer |
+| `./dashie logs [--latest] [--full]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
 | `./dashie verify` | Inspect the existing full installer |
 | `./dashie flash` | Reserved for installation after hardware validation |
@@ -93,6 +94,20 @@ The build uses Git, Docker, just and kas-container. See the [pinned Superbird bu
 ```
 
 Preparation fetches the pinned board support and copies [image/](image/) into the disposable `.build/superbird` workspace. Build also runs preparation. Make edits in this repository's image directory. No private files, device-specific IDs or dashboard settings are required. Neither command contacts a Car Thing.
+
+### Retry a failed build
+
+Run `./dashie logs` to see the most recent BitBake console log containing errors, even during a retry. If none contains errors, it shows the newest run. The selected filename includes the timestamp. On macOS, Docker must be running. Dashie mounts the build volume read-only using Alpine.
+
+```sh
+./dashie logs
+./dashie logs --full > failed-build.log
+./dashie logs --latest
+```
+
+After fixing the cause, rerun `./dashie build`. Keep the Docker volume `carthing-yocto` on macOS or the same build directory on Linux (default `.build/superbird/build`, configurable via `YOCTO_BUILD_DIR`). Preparation preserves unchanged Dashie inputs. BitBake checks completed tasks and can skip work throughout the queue. The progress number includes skipped tasks. Look for `Tasks Summary` at the end or use `./dashie logs --latest` to count logged task starts and `do_compile` starts so far. A compile task can itself reuse earlier compiler output.
+
+### Build output
 
 The build target is `dashie-image`. The expected full installer is `.build/superbird/build/tmp/deploy/images/superbird/dashie-image-superbird-flashthing.zip`. The Dashie layer selects BNEP, BlueZ networking, DHCP, time sync, Weston and Chromium Cast Shell. It omits the stock USB gadget and debug kiosk launcher. The kiosk runs under a dedicated user.
 

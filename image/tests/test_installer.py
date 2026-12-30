@@ -49,6 +49,54 @@ class Installer(unittest.TestCase):
             z.writestr("superbird.wic", b"test payload")
         return path
 
+    def test_retry_syncs_only_changed_inputs(self):
+        src = self.root / "source"
+        dst = self.root / "layer"
+        src.mkdir()
+        (src / "recipe").write_text("old")
+        (src / "keep").write_text("keep")
+        cli.sync_input(src, dst)
+        cli.os.utime(dst / "keep", (100, 100))
+        (dst / "obsolete").mkdir()
+        (src / "recipe").write_text("new")
+        (src / "extra").write_text("added")
+        cli.sync_input(src, dst)
+        self.assertEqual((dst / "keep").stat().st_mtime, 100)
+        self.assertEqual((dst / "recipe").read_text(), "new")
+        self.assertEqual((dst / "extra").read_text(), "added")
+        self.assertFalse((dst / "obsolete").exists())
+
+    def test_logs_during_retry(self):
+        build = self.root / "build dir"
+        logs = build / "tmp/log/cooker/superbird"
+        logs.mkdir(parents=True)
+        (logs / "20261230000100.log").write_text("ERROR: old\n")
+        (logs / "20261230000200.log").write_text("ERROR: failed unpack\nNOTE: Tasks Summary: 4 failed.\n")
+        retry = "NOTE: Running task 1700 of 5659 (a.bb:do_compile)\n"
+        (logs / "20261230000300.log").write_text(retry)
+
+        def report(*args):
+            return subprocess.check_output([sys.executable, "-B", cli.__file__, "logs", *args],
+                                           env=dict(cli.os.environ, YOCTO_BUILD_DIR=str(build)), text=True)
+
+        if sys.platform == "darwin":
+            self.skipTest("local filesystem log fixture requires Linux")
+        failure = report()
+        self.assertIn("failed unpack", failure)
+        self.assertIn("4 failed", failure)
+        self.assertNotIn("old", failure)
+        self.assertIn("Task starts logged: 1 (do_compile: 1)", report("--latest"))
+        self.assertEqual(report("--latest", "--full"), retry)
+
+    def test_mac_logs_are_read_only(self):
+        with mock.patch.object(subprocess, "run") as execute:
+            cli.logs(False, False)
+        self.assertEqual(execute.call_args_list[0].args[0], ["docker", "volume", "inspect", "carthing-yocto"])
+        command = execute.call_args.args[0]
+        self.assertIn("type=volume,src=carthing-yocto,dst=/build,readonly,volume-nocopy", command)
+        self.assertIn("/build/build", command)
+        self.run_cmd.assert_not_called()
+
     def test_default_guided_mac_build_stops_before_flash(self):
         self.fixture()
         self.ask.return_value = "yes"

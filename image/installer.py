@@ -137,6 +137,32 @@ def dependencies(flash=False, inspect=False):
     print("Build tools and container engine ready.")
 
 
+def sync_input(src, dst):
+    """Mirror a generated build input without touching unchanged recipe files."""
+    if dst.is_symlink():
+        dst.unlink()
+    if src.is_dir():
+        if dst.is_file():
+            dst.unlink()
+        dst.mkdir(exist_ok=True)
+        inputs = {p.name: p for p in src.iterdir() if p.name != "__pycache__"}
+        for old in dst.iterdir():
+            if old.name not in inputs:
+                if old.is_symlink() or not old.is_dir():
+                    old.unlink()
+                else:
+                    shutil.rmtree(old)
+        for name, child in inputs.items():
+            sync_input(child, dst / name)
+    else:
+        if dst.is_dir():
+            shutil.rmtree(dst)
+        if (dst.is_file() and src.stat().st_mode == dst.stat().st_mode
+                and src.read_bytes() == dst.read_bytes()):
+            return
+        shutil.copy(src, dst)
+
+
 def prepare():
     if not shutil.which("git"):
         raise Stop("Git is required. Run ./dashie deps.")
@@ -151,19 +177,33 @@ def prepare():
     elif rev.stdout.strip() != PIN or subprocess.run(
             ["git", "diff", "--quiet", "HEAD"], cwd=BSP).returncode:
         raise Stop("Unexpected BSP checkout. Move .build/superbird aside and retry.")
-    overlay = BSP / "meta-dashie"
-    if overlay.exists():
-        shutil.rmtree(overlay)
-    shutil.copytree(ROOT / "image/meta-dashie", overlay, ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copyfile(ROOT / "image/kas/dashie.yml", BSP / "kas/dashie.yml")
+    for name in ("meta-dashie", "kas/dashie.yml"):
+        sync_input(ROOT / "image" / name, BSP / name)
     print("Prepared Dashie on", PIN)
 
 
-def archive():
+def build_dir():
     build = BSP / "build"
     if not MAC and os.environ.get("YOCTO_BUILD_DIR"):
         build = BSP / os.environ["YOCTO_BUILD_DIR"]
-    return build / "tmp/deploy/images/superbird" / ARCHIVE
+    return build
+
+
+def logs(latest, full):
+    args = ["sh", "-s", "--", str(build_dir())]
+    if MAC:
+        subprocess.run(["docker", "volume", "inspect", "carthing-yocto"],
+                       stdout=subprocess.DEVNULL, check=True)
+        args = ["docker", "run", "--rm", "-i", "--network", "none",
+                "--mount", "type=volume,src=carthing-yocto,dst=/build,readonly,volume-nocopy",
+                "alpine", "sh", "-s", "--", "/build/build"]
+    args.extend(["latest" if latest else "failed", "full" if full else "summary"])
+    with (ROOT / "image/build_logs.sh").open("rb") as script:
+        subprocess.run(args, stdin=script, check=True)
+
+
+def archive():
+    return build_dir() / "tmp/deploy/images/superbird" / ARCHIVE
 
 
 def verify(path=None, expected=None):
@@ -207,7 +247,12 @@ def build():
         os.environ["KAS_CONTAINER_ENGINE"] = "docker"
         os.environ.setdefault("YOCTO_LOWMEM", "1")
         run("just", "macos-setup", cwd=BSP)
-    run("just", "build", "dashie", cwd=BSP)
+    try:
+        run("just", "build", "dashie", cwd=BSP)
+    except subprocess.CalledProcessError:
+        print("Inspect BitBake errors with ./dashie logs or the last run with ./dashie logs --latest.",
+              file=sys.stderr)
+        raise
     if MAC:
         # Upstream suppresses pull-deploy failures. Require a successful sync.
         run("just", "pull-deploy", cwd=BSP)
@@ -338,6 +383,9 @@ def main():
                                                                help="check flash tools only")
     commands.add_parser("prepare", help="prepare the pinned board sources")
     commands.add_parser("build", help="check tools, compile and verify the image")
+    log = commands.add_parser("logs", help="read the last BitBake log with errors")
+    log.add_argument("--latest", action="store_true", help="show the newest run even if still building")
+    log.add_argument("--full", action="store_true", help="print the entire BitBake console log")
     commands.add_parser("verify", help="check the local installer ZIP")
     commands.add_parser("flash", help="install the verified image (currently on hold)")
     commands.add_parser("setup", help="send the checked URL to Dashie").add_argument("port")
@@ -358,6 +406,8 @@ def main():
         setup_pc.setup(args.port)
     elif args.command in ("doctor", "deps"):
         dependencies(args.flash, inspect=args.command == "doctor")
+    elif args.command == "logs":
+        logs(args.latest, args.full)
     elif args.command == "build":
         dependencies()
         build()
