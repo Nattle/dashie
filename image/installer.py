@@ -170,8 +170,8 @@ def sync_input(src, dst):
         shutil.copy(src, dst)
 
 
-def prepare():
-    profile = os.environ.get("DASHIE_SSTATE", "yocto")
+def prepare(release=False):
+    profile = "yocto" if release else os.environ.get("DASHIE_SSTATE", "bridgething")
     if profile not in ("yocto", "bridgething", "local"):
         raise Stop("DASHIE_SSTATE must be yocto, bridgething or local.")
     if not shutil.which("git"):
@@ -190,6 +190,8 @@ def prepare():
     for name in ("meta-dashie", "kas/dashie.yml", "kas/dashie-lowmem.yml"):
         sync_input(ROOT / "image" / name, BSP / name)
     sync_input(ROOT / "image/kas/sstate" / (profile + ".yml"), BSP / "kas/dashie-sstate.yml")
+    if release:
+        sync_input(ROOT / "image/kas/release.yml", BSP / "kas/dashie-release.yml")
     print("Prepared Dashie on", PIN)
     print("Shared state profile:", profile, flush=True)
 
@@ -206,6 +208,8 @@ def clean(full, dry_run, local_only=False):
         raise Stop("Custom YOCTO_BUILD_DIR detected. Clean that directory manually.")
     base = BSP.parent
     targets = [BSP / ("build" if full else "build/tmp"), base / "local-build.json"]
+    if not full:
+        targets.append(BSP / "build/release/tmp")
     if full:
         targets.extend(BSP / name for name in ("sources", "ccache", "ci-cache", "ci-snapshot"))
         targets.extend([base / "releases", base / "tools"])
@@ -240,14 +244,15 @@ def clean(full, dry_run, local_only=False):
         except (OSError, subprocess.CalledProcessError) as exc:
             raise Stop("Could not check the build volume. Start Docker Desktop and retry.") from exc
         if volume in volumes:
-            scope = "entire volume" if full else "/build/build/tmp"
+            scope = "entire volume" if full else "/build/build/tmp and /build/build/release/tmp"
             print(f"{action} {scope} from Docker volume {volume} ({context}, shared across checkouts).")
             if full:
                 docker = ["docker", "volume", "rm", volume]
             else:
                 docker = ["docker", "run", "--rm", "--network", "none", "--mount",
                           f"type=volume,src={volume},dst=/build,volume-nocopy",
-                          "alpine", "sh", "-ec", "test ! -L /build/build && rm -rf /build/build/tmp"]
+                          "alpine", "sh", "-ec", "test ! -L /build/build && test ! -L /build/build/release && "
+                          "rm -rf /build/build/release/tmp /build/build/tmp"]
     for path in paths:
         print(action, path)
     if not paths and not docker:
@@ -271,14 +276,15 @@ def clean(full, dry_run, local_only=False):
     print("Cleanup complete.")
 
 
-def logs(latest, full, previous=False, tasks=False):
-    args = ["sh", "-s", "--", str(build_dir())]
+def logs(latest, full, previous=False, tasks=False, release=False):
+    folder = "release" if release else ""
+    args = ["sh", "-s", "--", str(build_dir() / folder)]
     if MAC:
         subprocess.run(["docker", "volume", "inspect", "carthing-yocto"],
                        stdout=subprocess.DEVNULL, check=True)
         args = ["docker", "run", "--rm", "-i", "--network", "none",
                 "--mount", "type=volume,src=carthing-yocto,dst=/build,readonly,volume-nocopy",
-                "alpine", "sh", "-s", "--", "/build/build"]
+                "alpine", "sh", "-s", "--", str(Path("/build/build") / folder)]
     selection = "previous" if previous else "latest" if latest else "failed"
     view = "tasks" if tasks else "full" if full else "summary"
     args.extend([selection, view])
@@ -286,8 +292,9 @@ def logs(latest, full, previous=False, tasks=False):
         subprocess.run(args, stdin=script, check=True)
 
 
-def archive():
-    return build_dir() / "tmp/deploy/images/superbird" / ARCHIVE
+def archive(release=False):
+    base = build_dir() / "release" if release else build_dir()
+    return base / "tmp/deploy/images/superbird" / ARCHIVE
 
 
 def unique_object(pairs):
@@ -300,7 +307,8 @@ def unique_object(pairs):
 def verify(path=None, expected=None):
     path = path or archive()
     if not path.is_file():
-        raise Stop(f"Missing {path}. Run ./dashie build.")
+        option = " --release" if path == archive(release=True) else ""
+        raise Stop(f"Missing {path}. Run ./dashie build{option}.")
     if path.resolve().parent != path.parent.resolve():
         raise Stop("Installer link points outside the image directory.")
     boot = {"filePath": "superbird-boot.bin"}
@@ -335,10 +343,13 @@ def verify(path=None, expected=None):
     return path, checksum
 
 
-def build():
-    releases.RECEIPT.unlink(missing_ok=True)
-    commit = releases.clean_commit()
-    prepare()
+def build(release=False):
+    if release:
+        if build_dir() != BSP / "build":
+            raise Stop("Unset YOCTO_BUILD_DIR for the isolated release build.")
+        releases.RECEIPT.unlink(missing_ok=True)
+        commit = releases.clean_commit()
+    prepare(release=release)
     env = os.environ.copy()
     # The pinned Justfile appends its own 10 x 10 profile for any nonempty
     # YOCTO_LOWMEM. Select our profile instead and keep the same build tree.
@@ -348,17 +359,38 @@ def build():
         run("just", "macos-setup", cwd=BSP, env=env)
     if lowmem:
         print("Low-memory build: 2 BitBake tasks, 1 compile task at a time, 2 jobs per compile.")
+    target = "dashie-lowmem" if lowmem else "dashie"
     try:
-        run("just", "build", "dashie-lowmem" if lowmem else "dashie", cwd=BSP, env=env)
+        if release:
+            # The pinned Justfile only mirrors the development deploy tree.
+            cmd = ["kas-container"]
+            for name in ("KAS_BUILD_DIR", "KAS_WORK_DIR", "SSTATE_DIR", "SSTATE_MIRRORS", "DL_DIR",
+                         "BB_HASHSERVE", "BB_HASHSERVE_DB_DIR", "BB_HASHSERVE_UPSTREAM", "DASHIE_SSTATE"):
+                env.pop(name, None)
+            env["KAS_CONTAINER_ENGINE"] = engine()
+            if MAC:
+                env["PATH"] = str(BSP / "scripts/macos-shims") + os.pathsep + env["PATH"]
+                cmd.extend(["--runtime-args", "-e KAS_DOCKER_ROOTLESS=1 -e KAS_BUILD_DIR=/build/build "
+                            "-v carthing-yocto:/build"])
+            run(*cmd, "build", f"kas/{target}.yml:kas/dashie-release.yml", cwd=BSP, env=env)
+        else:
+            run("just", "build", target, cwd=BSP, env=env)
     except subprocess.CalledProcessError:
-        print("Inspect BitBake errors with ./dashie logs or the last run with ./dashie logs --latest.",
-              file=sys.stderr)
+        option = " --release" if release else ""
+        print(f"Inspect BitBake errors with ./dashie logs{option} --tasks.", file=sys.stderr)
         raise
-    if MAC:
+    if MAC and release:
+        out = archive(release=True)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        run("docker", "run", "--rm", "--network", "none", "-v", "carthing-yocto:/build:ro",
+            "-v", f"{out.parent}:/out", "alpine", "cp", "-L",
+            f"/build/build/release/tmp/deploy/images/superbird/{ARCHIVE}", "/out/")
+    elif MAC:
         # Upstream suppresses pull-deploy failures. Require a successful sync.
         run("just", "pull-deploy", cwd=BSP)
-    result = verify()
-    releases.record_build(commit, result[1])
+    result = verify(archive(release))
+    if release:
+        releases.record_build(commit, result[1])
     return result
 
 
@@ -530,20 +562,23 @@ def main():
     commands.add_parser("personalize", help="prepare a private installer without flashing").add_argument(
         "archive", nargs="?", type=Path, help="generic release ZIP (default: local build)")
     commands.add_parser("prepare", help="prepare the pinned board sources")
-    commands.add_parser("build", help="check tools, compile and verify the image")
+    compile_cmd = commands.add_parser("build", help="check tools, compile and verify the image")
+    compile_cmd.add_argument("--release", action="store_true", help="use isolated caches and only the Yocto mirror")
     cleanup = commands.add_parser("clean", help="remove build outputs and logs after confirmation",
                                   allow_abbrev=False)
     cleanup.add_argument("--all", action="store_true", help="also remove caches, layer clones and the Mac build volume")
     cleanup.add_argument("--local-only", action="store_true", help="skip Docker and clean only checkout files")
     cleanup.add_argument("--dry-run", action="store_true", help="list what would be removed without deleting anything")
     log = commands.add_parser("logs", help="read the last BitBake log with errors")
+    log.add_argument("--release", action="store_true", help="inspect the isolated local release build")
     selection = log.add_mutually_exclusive_group()
     selection.add_argument("--previous", action="store_true", help="show the second newest log with errors")
     selection.add_argument("--latest", action="store_true", help="show the newest run even if still building")
     view = log.add_mutually_exclusive_group()
     view.add_argument("--tasks", action="store_true", help="extract diagnostics from failed task logs")
     view.add_argument("--full", action="store_true", help="print the entire BitBake console log")
-    commands.add_parser("verify", help="check the local installer ZIP")
+    commands.add_parser("verify", help="check the local installer ZIP").add_argument(
+        "--release", action="store_true", help="check the isolated local release build")
     commands.add_parser("flash", help="install the verified image (currently on hold)")
     commands.add_parser("setup", help="send the checked URL to Dashie").add_argument("port")
     args = parser.parse_args(sys.argv[1:] or ["run"])
@@ -568,9 +603,11 @@ def dispatch(args):
         if not release:
             raise Stop("No stable release is available. Use ./dashie build to compile locally.")
         client.download(release, verify)
+    elif args.command == "verify":
+        verify(archive(args.release))
     elif args.command == "release":
         releases.require_distribution()
-        releases.publish(args.tag, verify(), approve, run, args.publish, args.prerelease)
+        releases.publish(args.tag, verify(archive(release=True)), approve, run, args.publish, args.prerelease)
     elif args.command == "check":
         setup_pc.check(args.url)
         print("After flashing, run ./dashie setup PORT on the address screen.")
@@ -586,12 +623,12 @@ def dispatch(args):
     elif args.command == "personalize":
         personalize(verify(args.archive))
     elif args.command == "logs":
-        logs(args.latest, args.full, args.previous, args.tasks)
+        logs(args.latest, args.full, args.previous, args.tasks, args.release)
     elif args.command == "build":
         dependencies()
-        build()
+        build(args.release)
     else:
-        {"prepare": prepare, "verify": verify, "flash": flash}[args.command]()
+        {"prepare": prepare, "flash": flash}[args.command]()
 
 
 if __name__ == "__main__":

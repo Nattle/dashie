@@ -179,7 +179,7 @@ def clean_commit():
 def record_build(commit, checksum):
     if commit and commit == clean_commit():
         RECEIPT.parent.mkdir(exist_ok=True)
-        RECEIPT.write_text(json.dumps({"commit": commit, "sha256": checksum}))
+        RECEIPT.write_text(json.dumps({"commit": commit, "sha256": checksum, "profile": "yocto-release"}))
     else:
         print("Local use only. Release builds require a clean, unchanged Git checkout.")
 
@@ -191,8 +191,8 @@ def publish(tag, verified, approve, run, public=False, prerelease=False):
     path, checksum = verified
     commit = clean_commit()
     if not commit or not RECEIPT.is_file() or json.loads(RECEIPT.read_text()) != {
-            "commit": commit, "sha256": checksum}:
-        raise ReleaseError("Run ./dashie build from a clean checkout of the commit being released.")
+            "commit": commit, "sha256": checksum, "profile": "yocto-release"}:
+        raise ReleaseError("Run ./dashie build --release from a clean checkout of the commit being released.")
     if path.stat().st_size >= LIMIT:
         raise ReleaseError("GitHub requires each asset to be smaller than 2 GiB.")
     if not authenticated():

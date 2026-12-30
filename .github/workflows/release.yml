@@ -46,17 +46,17 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/kas"
           "$RUNNER_TEMP/kas/bin/pip" install kas==5.5
           echo "$RUNNER_TEMP/kas/bin" >> "$GITHUB_PATH"
-          ./dashie prepare
+          DASHIE_SSTATE=yocto ./dashie prepare
           cp image/kas/hosted.yml .build/superbird/kas/
       - name: Restore Yocto shared state, source downloads and compiler cache
         id: cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .build/superbird/ci-snapshot
-          key: yocto-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/kas/**', 'image/meta-dashie/**', 'image/installer.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: yocto-release-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/kas/**', 'image/meta-dashie/**', 'image/installer.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            yocto-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/kas/**', 'image/meta-dashie/**', 'image/installer.py') }}-
-            yocto-v1-${{ runner.os }}-${{ runner.arch }}-
+            yocto-release-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/kas/**', 'image/meta-dashie/**', 'image/installer.py') }}-
+            yocto-release-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Compile Dashie
         id: compile
         timeout-minutes: 315

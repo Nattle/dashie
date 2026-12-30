@@ -319,7 +319,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(build_env["KAS_CONTAINER_ENGINE"], "docker")
         flash.assert_not_called()
         self.ask.assert_called_once()
-        self.assertTrue(cli.releases.RECEIPT.exists())
+        self.assertFalse(cli.releases.RECEIPT.exists())
 
     def test_guided_reuses_previous_patch_before_hold(self):
         path = self.fixture()
@@ -366,7 +366,7 @@ class Installer(unittest.TestCase):
         selected = self.root / "kas/dashie-sstate.yml"
         with mock.patch.dict(cli.os.environ), mock.patch.object(cli.shutil, "which", return_value="git"), \
                 mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout=cli.PIN)):
-            for mode in ("bridgething", "local", None):
+            for mode in ("bridgething", "local", "yocto", None):
                 if mode:
                     cli.os.environ["DASHIE_SSTATE"] = mode
                 else:
@@ -374,14 +374,44 @@ class Installer(unittest.TestCase):
                 cli.prepare()
                 config = selected.read_text()
                 self.assertIn("kas/dashie-sstate.yml", (self.root / "kas/dashie.yml").read_text())
-                self.assertEqual("https://sstate.bridgething.com/" in config, mode == "bridgething")
+                self.assertEqual("https://sstate.bridgething.com/" in config, mode in ("bridgething", None))
                 self.assertEqual("https://sstate.yoctoproject.org/all/PATH" in config, mode != "local")
                 self.assertEqual("wss://hashserv.yoctoproject.org/ws" in config, mode != "local")
                 self.assertNotIn("http://", config)
                 self.assertTrue(entry.exists())
+            cli.os.environ["DASHIE_SSTATE"] = "bridgething"
+            cli.prepare(release=True)
+            self.assertNotIn("bridgething.com", selected.read_text())
+            self.assertIn("sstate.yoctoproject.org", selected.read_text())
+            overlay = (self.root / "kas/dashie-release.yml").read_text()
+            for folder in ("tmp", "sstate-cache", "downloads", "ccache", "cache"):
+                self.assertIn('${TOPDIR}/release/' + folder + '"', overlay)
             cli.os.environ["DASHIE_SSTATE"] = "../other"
             with self.assertRaisesRegex(cli.Stop, "DASHIE_SSTATE"):
                 cli.prepare()
+
+    def test_release_build_isolated_on_both_hosts(self):
+        prepare = self.patch("prepare")
+        self.patch("dependencies")
+        with mock.patch.dict(cli.os.environ, YOCTO_BUILD_DIR="", DASHIE_SSTATE="bridgething",
+                             SSTATE_DIR="/dev-cache"), mock.patch.object(sys, "argv", ["./dashie", "build", "--release"]):
+            release = cli.archive(release=True)
+            release.parent.mkdir(parents=True)
+            self.fixture().rename(release)
+            for mac in (True, False):
+                with mock.patch.object(cli, "MAC", mac):
+                    self.run_cmd.reset_mock()
+                    cli.main()
+                    prepare.assert_called_with(release=True)
+                    cmd = next(c for c in self.run_cmd.call_args_list if c.args[0] == "kas-container")
+                    self.assertTrue(cmd.args[-1].endswith(":kas/dashie-release.yml"))
+                    self.assertNotIn("SSTATE_DIR", cmd.kwargs["env"])
+                    self.assertNotIn("DASHIE_SSTATE", cmd.kwargs["env"])
+                    if mac:
+                        self.assertIn("/build/build/release/tmp/", " ".join(self.run_cmd.call_args.args))
+                    receipt = json.loads(cli.releases.RECEIPT.read_text())
+                    self.assertEqual(receipt["profile"], "yocto-release")
+                    self.assertEqual(receipt["sha256"], cli.digest(release))
 
     def test_linux_lowmem_is_opt_in(self):
         self.patch("MAC", False)

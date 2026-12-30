@@ -1,0 +1,12 @@
+header:
+  version: 18
+
+# Local release builds share the board checkout, but keep all task outputs,
+# downloads, compiler results and the hash database separate from development.
+local_conf_header:
+  release: |
+    TMPDIR = "${TOPDIR}/release/tmp"
+    DL_DIR = "${TOPDIR}/release/downloads"
+    SSTATE_DIR = "${TOPDIR}/release/sstate-cache"
+    CCACHE_TOP_DIR = "${TOPDIR}/release/ccache"
+    PERSISTENT_DIR = "${TOPDIR}/release/cache"

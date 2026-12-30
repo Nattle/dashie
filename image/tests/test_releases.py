@@ -1,5 +1,6 @@
 """Exercise the release workflow without contacting GitHub or running a build."""
 import hashlib
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -120,6 +121,9 @@ class Releases(TestCase):
         approve = mock.Mock()
         with mock.patch.object(r.GitHub, "fetch", return_value={"sha": commit}):
             with self.assertRaises(r.ReleaseError):
+                r.publish("v1.0.0", (path, sha), approve, run)
+            r.RECEIPT.write_text(json.dumps({"commit": commit, "sha256": sha}))
+            with self.assertRaisesRegex(r.ReleaseError, "build --release"):
                 r.publish("v1.0.0", (path, sha), approve, run)
             r.record_build(commit, sha)
             r.publish("v1.0.0", (path, sha), approve, run)

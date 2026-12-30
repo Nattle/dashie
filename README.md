@@ -45,6 +45,7 @@ After hardware validation, the intended next step is a separate flash prompt. It
 | `./dashie logs [options]` | Read saved BitBake output without starting another build |
 | `./dashie build` | Check dependencies, prepare, compile and verify without Home Assistant or USB |
 | `./dashie clean [--all] [--dry-run] [--local-only]` | [Reclaim build space](#reclaim-build-space) or preview cleanup |
+| `./dashie build --release` | Build a generic installer with isolated caches and only the Yocto shared-state mirror |
 | `./dashie verify` | Inspect the existing full installer |
 | `./dashie flash` | Reserved for installation after hardware validation |
 | `./dashie setup PORT` | Hand off the saved URL to an already running Dashie setup screen |
@@ -106,17 +107,17 @@ macOS defaults to a [low-memory profile](image/kas/dashie-lowmem.yml) for Docker
 
 ### Reuse precompiled tasks
 
-`./dashie build` keeps existing build progress and checks the [Yocto Project shared-state cache](https://docs.yoctoproject.org/6.0.4/brief-yoctoprojectqs/index.html) over HTTPS for compatible task outputs. BitBake uses Yocto’s hash equivalence service to identify reusable results. It downloads the artifacts required by the build and builds missing tasks from source. Native tools such as LLVM and Node.js need artifacts compatible with the build container’s architecture. Cache coverage varies.
+`./dashie build` keeps existing build progress and checks the [Yocto Project shared-state cache](https://docs.yoctoproject.org/6.0.4/brief-yoctoprojectqs/index.html) and the upstream Superbird project’s BridgeThing mirror over HTTPS for compatible task outputs. BitBake uses Yocto’s hash equivalence service to identify reusable results. It downloads the artifacts required by the build and builds missing tasks from source. Native tools such as LLVM and Node.js need artifacts compatible with the build container’s architecture. Cache coverage varies.
 
 Use `./dashie logs --latest` to check the current run. In the `Sstate summary`, `Current` counts results already in the build tree. `Local` and `Mirrors` count matches for requested tasks, and `Missed` counts requests without a match. Mirror checks can take a few minutes before compilation starts.
 
 | Command | Shared-state sources |
 | --- | --- |
-| `./dashie build` | Local cache and the official Yocto mirror |
-| `DASHIE_SSTATE=bridgething ./dashie build` | Also check the upstream Superbird project's BridgeThing mirror |
+| `./dashie build` | Local cache, then Yocto and BridgeThing |
+| `DASHIE_SSTATE=yocto ./dashie build` | Only query the official Yocto mirror for missing tasks |
 | `DASHIE_SSTATE=local ./dashie build` | Skip remote shared state and hash queries, useful if the service is blocked. Source downloads may still need network access. |
 
-Only opt into BridgeThing if you trust its operators to supply executable build tools and image components. All profiles share the same local build tree. Switching back to the default keeps previously downloaded artifacts.
+**Development builds trust both mirrors** to supply executable build tools and image components. This includes guided setup when it compiles from source. Set `DASHIE_SSTATE=yocto` before the first build to skip BridgeThing. Changing development profiles keeps previously cached results. For an isolated Yocto-only build, use `./dashie build --release` even if you already built with BridgeThing.
 
 ### Retry a failed build
 
@@ -140,7 +141,7 @@ Wait for the build to finish. If you plan to retry a failed build, keep its prog
 
 | Preview | Remove after confirmation | Scope |
 | --- | --- | --- |
-| `./dashie clean --dry-run` | `./dashie clean` | Remove BitBake’s `tmp` tree including logs, intermediate files, deployed images and the Mac deploy mirror. Also remove the local build receipt. Keep downloads and reusable caches. |
+| `./dashie clean --dry-run` | `./dashie clean` | Remove development and local release `tmp` trees including logs, intermediate files, deployed images and Mac copies. Also remove the local build receipt. Keep downloads and reusable caches. |
 | `./dashie clean --all --dry-run` | `./dashie clean --all` | Also remove the default build directory, downloaded layer checkouts, compiler and CI caches, cached releases and recovery tools. On macOS this deletes the entire `carthing-yocto` Docker volume. |
 
 **On macOS**, cleanup offers to start Docker Desktop if Docker is unreachable. An offline dry run lists local files only and warns that the volume is unchecked. To clean just the checkout without contacting Docker, run `./dashie clean --all --local-only`. This leaves the potentially large `carthing-yocto` volume in place.
@@ -195,7 +196,7 @@ The following steps describe the planned release process. Once enabled, both pat
 
 Open **Actions → Build Dashie release → Run workflow**, select the default branch and enter a version tag. The [workflow](.github/workflows/release.yml) only runs on manual dispatch from the default branch when the repository is public. Pushes, tags and pull requests do not start the compiler. The build job has read access. A separate job receives the two verified files and creates the draft.
 
-The workflow uses a standard Linux runner. [Standard public runners are free](https://docs.github.com/en/billing/concepts/product-billing/github-actions), subject to [runner limits](https://docs.github.com/en/actions/reference/limits). A cold Yocto build with Chromium may exceed available disk or time. Use the local path below if needed.
+The workflow uses a standard Linux runner, selects only the Yocto shared-state mirror and restores caches from the release workflow’s own namespace. [Standard public runners are free](https://docs.github.com/en/billing/concepts/product-billing/github-actions), subject to [runner limits](https://docs.github.com/en/actions/reference/limits). A cold Yocto build with Chromium may exceed available disk or time. Use the local path below if needed.
 
 [The hosted configuration](image/kas/hosted.yml) puts source downloads, Yocto shared state and compiler results under `ci-cache` inside the board checkout. Actions restores the closest matching build-input hash, then falls back to the same OS and architecture. BitBake and ccache decide which entries are reusable. [Snapshot selection](image/cache_snapshot.py) prioritizes compiler and Chromium work, with 2.5 GiB for shared state and 768 MiB each for source and compiler caches. Completed entries can survive a failed compile if the runner still has time and space to save them. Eviction and cache misses are expected. No installer ZIP, browser data or dashboard URL goes in this cache.
 
@@ -204,11 +205,13 @@ The workflow uses a standard Linux runner. [Standard public runners are free](ht
 Use a clean, committed checkout pushed to the intended GitHub origin. Authenticate GitHub CLI with write access. No Actions job runs for this path.
 
 ```sh
-./dashie build
+./dashie build --release
 ./dashie release v0.1.0-rc.1
 ```
 
-The build records the source commit and verified ZIP digest in `.build/local-build.json`. The release command checks both, rejects existing tags and asks before uploading. Use `--prerelease` for a test release with a plain version tag. Use `--publish` only when ready to skip draft review. Each asset must be [under 2 GiB](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+Local release builds always use the official Yocto mirror, regardless of `DASHIE_SSTATE`. They use a separate `build/release/` tree for BitBake outputs, downloads, compiler caches, shared state and hash data. On macOS this tree lives in the existing Docker volume. The first release build may need substantial extra space and time. Leave `YOCTO_BUILD_DIR` unset. Use `./dashie logs --release --latest` and `./dashie verify --release` to inspect it.
+
+The build records the release profile, source commit and verified ZIP digest in `.build/local-build.json`. The release command checks all three, rejects existing tags and asks before uploading. Use `--prerelease` for a test release with a plain version tag. Use `--publish` only when ready to skip draft review. Each asset must be [under 2 GiB](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
 
 ## Before releasing an installer
 
