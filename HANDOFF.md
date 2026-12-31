@@ -6,6 +6,8 @@ Dashie is an experimental Yocto image for Spotify Car Thing. The goal is a stand
 
 The personalized image reached the URL and keyboard screen on one Car Thing after a verified full user-area write. The earlier sparse erase timed out. Keep the installer hold in place. Start the next PAN test with this image unchanged.
 
+Dashie PAN 0.1.2 reached **Ready** on Home Assistant OS in a Proxmox VM. An Intel AX201 disconnected during firmware loading and the host reclaimed it. After physical USB port passthrough, a host kernel block on `btusb` and a cold power cycle, the guest loaded the firmware and initialized BNEP. The Bluetooth integration loaded and ingress reported a ready adapter with zero paired devices. See the [Proxmox guide](dashie-pan/DOCS.md#proxmox-bluetooth-troubleshooting).
+
 The [experimental app](dashie-pan/DOCS.md) has a private D-Bus simulation for numeric comparison and a separate isolated Linux guest test using virtual Ethernet in place of a radio. The guest obtained a DHCP lease and received DNS, mDNS and time replies. An unenrolled interface could not reach the test listener. After admission, the configured TCP port worked and another listening port remained blocked. This leaves the actual BNEP session mapping and Home Assistant listener unverified.
 
 Run the app checks on Linux with system Python, PyYAML, python3-dbus, PyGObject and dbus-run-session.

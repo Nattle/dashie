@@ -62,7 +62,7 @@ flowchart LR
     NAP <-->|Local network| HA["Home Assistant"]
 ```
 
-**Home Assistant OS users** can try the experimental [Dashie PAN companion app](dashie-pan/DOCS.md). Add `https://github.com/Nattle/dashie` to the Home Assistant app store repositories, install **Dashie PAN**, start it and open the web UI. Choose **Pair a Dashie**, then **Find PAN** on the Car Thing. Confirm the same code on both screens. The host needs a local Bluetooth Classic adapter. Physical pairing and Home Assistant OS installation are still unverified.
+**Home Assistant OS users** can try the experimental [Dashie PAN companion app](dashie-pan/DOCS.md). Add `https://github.com/Nattle/dashie` to the Home Assistant app store repositories, install **Dashie PAN**, start it and open the web UI. Choose **Pair a Dashie**, then **Find PAN** on the Car Thing. Confirm the same code on both screens. The host needs a local Bluetooth Classic adapter. For a missing radio in a VM, see [Proxmox Bluetooth troubleshooting](dashie-pan/DOCS.md#proxmox-bluetooth-troubleshooting). Physical pairing still needs validation.
 
 If you already have a suitable Bluetooth network access point, you can keep it. The access point (NAP) is the other end of the Bluetooth link. It can run on the machine hosting Home Assistant. No laptop, VM, USB network, cloud account or dashboard relay is part of the runtime design. A Bluetooth adapter used for BLE sensors alone doesn't provide this service.
 

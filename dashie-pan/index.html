@@ -17,9 +17,16 @@ button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12
 #badge{color:#79edcc;font-weight:600}
 #digits{font:600 42px monospace;letter-spacing:.15em;margin:16px 0}
 #error{color:#ffd399}
-#adapter-help summary{cursor:pointer;color:#79edcc;font-weight:650}
+summary{cursor:pointer;color:#79edcc;font-weight:650}
 #adapter-help ol{padding-left:1.3em}
 #adapter-help li{margin:.65em 0}
+#proxmox{padding:14px 0;overflow-wrap:anywhere}
+#proxmox details{border-top:1px solid #324b51;padding:12px 0}
+#proxmox details summary{color:#effaf7}
+pre{background:#081317;padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+code{font-size:14px;color:#e1f5f1}
+.warning{color:#ffd399}
+a{color:#79edcc}
 </style>
 <main>
 <header><h1><img src="icon.png" alt="" width="48" height="48">Dashie</h1><span id="badge">Checking…</span></header>
@@ -31,14 +38,6 @@ button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12
 <li>In <strong>Dashie PAN → Configuration</strong>, set <code>adapter</code> to <code>auto</code> for one radio. For multiple radios, select the matching adapter name. Save and restart the app if you changed it.</li>
 <li>If the adapter says <strong>Online</strong> but Bluetooth says <strong>Failed setup</strong>, check <strong>Settings → System → Logs</strong> for Bluetooth errors. Dashie needs the host Bluetooth service (BlueZ) to report the adapter.</li>
 </ol>
-<details>
-<summary>Running Home Assistant in Proxmox?</summary>
-<ol>
-<li>On the Proxmox host, run <code>lsusb</code> to identify the Bluetooth radio and its vendor and product IDs.</li>
-<li>Select the Home Assistant VM and check <strong>Hardware</strong> for that USB device. If missing, choose <strong>Add → USB Device</strong> and select the radio by ID or physical port. This gives the VM exclusive use of the radio.</li>
-<li>If you attached the radio while the VM was running and it still isn’t detected, shut down the VM gracefully and start it again. Home Assistant and automations will be unavailable briefly.</li>
-</ol>
-</details>
 <p>Dashie checks again every 15 seconds. Keep this page open.</p>
 </section>
 <div id="ready" hidden>
@@ -62,6 +61,47 @@ button{cursor:pointer;background:#79edcc;color:#102729;border:0;border-radius:12
 </section>
 <section><h2>Paired devices</h2><div id="devices"></div></section>
 </div>
+<details id="proxmox">
+<summary>Running Home Assistant in Proxmox?</summary>
+<p>Start here if Dashie can’t find the radio, even if Home Assistant shows <strong>Online</strong> beside <code>hci0</code>. Run commands in the <strong>Proxmox node shell</strong>. Stop when Dashie shows <strong>Ready</strong>.</p>
+<details open>
+<summary>1. Give the VM its own radio</summary>
+<pre><code>lsusb
+lsusb -t</code></pre>
+<p>Find the Bluetooth radio’s ID, for example <code>8087:0026</code> for an Intel AX201. In the Home Assistant VM’s <strong>Hardware</strong> tab, check for that USB device. If missing, select <strong>Add → USB Device</strong> and choose the radio. If it keeps reconnecting, edit the entry to use its physical USB port. Avoid duplicate entries.</p>
+<p>If hot-plugging fails, shut down and start just the VM. Automations will pause. Check <strong>Settings → Devices &amp; services → Bluetooth</strong> again.</p>
+</details>
+<details>
+<summary>2. Check who owns the adapter</summary>
+<pre><code>lsusb -t
+journalctl -k -b | grep -Ei 'btusb|hci[0-9]|usb disconnect' | tail -40</code></pre>
+<p>Match the radio’s bus and device number to <code>lsusb</code>. <code>Driver=usbfs</code> is consistent with passthrough. <code>Driver=btusb</code> means Proxmox owns that interface.</p>
+<p>In Home Assistant, open <strong>Settings → System → Logs</strong> and choose <strong>Host</strong>. Look for <code>hci0</code>, USB disconnects or <code>FW download error recovery failed</code>. If the radio vanishes from <code>lsusb</code> with error <code>-71</code>, the host can’t read the USB device. See the cold start below.</p>
+</details>
+<details>
+<summary>3. Advanced · Proxmox reclaims the radio</summary>
+<p class="warning">Only for a confirmed driver conflict on a GRUB host. This disables <strong>all USB Bluetooth on Proxmox</strong> and requires downtime for every VM. If the host needs Bluetooth, use a dedicated adapter instead.</p>
+<p>Save these steps outside Home Assistant before shutting down. For a one-boot test, edit the GRUB entry with <strong>e</strong>, append <code>module_blacklist=btusb</code> to the <code>linux</code> line and press <strong>Ctrl+X</strong>.</p>
+<p>For a persistent fix, create this new file only if it doesn’t already exist.</p>
+<pre><code>mkdir -p /etc/default/grub.d
+( set -C
+  echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX module_blacklist=btusb"' &gt; /etc/default/grub.d/dashie-bluetooth.cfg
+) &amp;&amp; update-grub
+grep 'module_blacklist=btusb' /boot/grub/grub.cfg | head -3</code></pre>
+<p>Stop if any command fails or the normal boot entry lacks the parameter. For a cold start, shut guests down cleanly, power off the node, disconnect power for 60 seconds, then reconnect and start it. A cold start may recover a stuck radio.</p>
+</details>
+<details>
+<summary>4. Verify or undo the change</summary>
+<pre><code>cat /proc/cmdline
+lsmod | grep '^btusb '
+lsusb -t</code></pre>
+<p>After the GRUB change, look for <code>module_blacklist=btusb</code>, no <code>btusb</code> module and the radio back on USB. Wait for Home Assistant and Dashie PAN to start. When you see <strong>Ready</strong>, choose <strong>Pair a Dashie</strong> and tap <strong>Find PAN</strong> on the Car Thing.</p>
+<p>To undo the persistent change, remove only the file you created and reboot during a maintenance window. A one-boot edit expires automatically.</p>
+<pre><code>rm /etc/default/grub.d/dashie-bluetooth.cfg &amp;&amp; update-grub</code></pre>
+<p>To return the radio to Proxmox, also remove its USB passthrough entry from the VM.</p>
+</details>
+<p><a href="https://github.com/Nattle/dashie/blob/develop/dashie-pan/DOCS.md#proxmox-bluetooth-troubleshooting" target="_blank" rel="noopener noreferrer">Open the full guide in a new tab ↗</a></p>
+</details>
 </main>
 <script>
 const el = id => document.getElementById(id);
